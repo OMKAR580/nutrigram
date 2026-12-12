@@ -1,26 +1,76 @@
 import mongoose from "mongoose";
 import { env } from "./env.js";
 
-let isConnected = false;
+const DB_STATES = {
+  0: "disconnected",
+  1: "connected",
+  2: "connecting",
+  3: "disconnecting",
+};
+
+const globalCache = globalThis.__nutrigramDbCache || {
+  conn: null,
+  promise: null,
+};
+globalThis.__nutrigramDbCache = globalCache;
 
 /**
- * Connect to MongoDB using Mongoose when MONGODB_URI is configured.
- * Reuses the existing connection across serverless invocations.
+ * Return the current Mongoose connection status string.
  */
-export async function connectDatabase() {
-  if (isConnected || mongoose.connection.readyState === 1) {
-    isConnected = true;
-    return mongoose.connection;
+export function getDatabaseStatus() {
+  return DB_STATES[mongoose.connection.readyState] || "unknown";
+}
+
+/**
+ * Return true when Mongoose is actively connected.
+ */
+export function isDatabaseConnected() {
+  return mongoose.connection.readyState === 1;
+}
+
+/**
+ * Connect to MongoDB using Mongoose with connection caching across
+ * repeated serverless invocations. Returns null if MONGODB_URI is not set
+ * or if connection fails (handling failures gracefully).
+ */
+export async function connectDatabase(uri = env.mongodbUri) {
+  if (isDatabaseConnected()) {
+    globalCache.conn = mongoose.connection;
+    return globalCache.conn;
   }
 
-  if (!env.mongodbUri) {
+  if (!uri) {
     console.warn("MONGODB_URI is not set; skipping database connection.");
     return null;
   }
 
-  await mongoose.connect(env.mongodbUri);
-  isConnected = true;
-  console.log("Connected to MongoDB");
-  return mongoose.connection;
+  if (!globalCache.promise) {
+    globalCache.promise = mongoose
+      .connect(uri, {
+        bufferCommands: false,
+      })
+      .then((mongooseInstance) => mongooseInstance.connection)
+      .catch((error) => {
+        globalCache.promise = null;
+        throw error;
+      });
+  }
+
+  try {
+    globalCache.conn = await globalCache.promise;
+    return globalCache.conn;
+  } catch (error) {
+    globalCache.conn = null;
+    globalCache.promise = null;
+    console.error("MongoDB connection failed:", error.message);
+    return null;
+  }
 }
 
+/**
+ * Reset cached connection state (useful for tests).
+ */
+export function resetDatabaseCache() {
+  globalCache.conn = null;
+  globalCache.promise = null;
+}

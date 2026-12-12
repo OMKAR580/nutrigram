@@ -1,21 +1,39 @@
-import mongoose from "mongoose";
+import { getDatabaseStatus } from "../config/db.js";
+import { env } from "../config/env.js";
+import { sendError, sendSuccess } from "../utils/apiResponse.js";
 
 /**
- * Health check handler returning API operational status.
+ * Create a health check handler with injectable status providers for testability.
  */
-export function getHealth(_req, res) {
-  const dbStates = {
-    0: "disconnected",
-    1: "connected",
-    2: "connecting",
-    3: "disconnecting",
-  };
+export function createHealthController({
+  getDbStatus = getDatabaseStatus,
+  isDbExpected = () => Boolean(env.mongodbUri),
+} = {}) {
+  return function getHealth(_req, res) {
+    const database = getDbStatus();
+    const timestamp = new Date().toISOString();
 
-  res.status(200).json({
-    status: "ok",
-    service: "nutrigram-api",
-    database: dbStates[mongoose.connection.readyState] || "unknown",
-    timestamp: new Date().toISOString(),
-  });
+    if (isDbExpected() && database !== "connected") {
+      return sendError(res, {
+        statusCode: 503,
+        code: "DATABASE_UNAVAILABLE",
+        message: "Database is unavailable",
+        details: {
+          status: "degraded",
+          service: "nutrigram-api",
+          database,
+          timestamp,
+        },
+      });
+    }
+
+    return sendSuccess(res, {
+      status: "ok",
+      service: "nutrigram-api",
+      database,
+      timestamp,
+    });
+  };
 }
 
+export const getHealth = createHealthController();

@@ -1,8 +1,63 @@
 import "dotenv/config";
+import { z } from "zod";
 
-export const env = {
-  nodeEnv: process.env.NODE_ENV || "development",
-  port: Number(process.env.PORT) || 4000,
-  mongodbUri: process.env.MONGODB_URI || "",
-};
+const mongoUriPattern = /^mongodb(\+srv)?:\/\/.+/;
 
+const envSchema = z
+  .object({
+    NODE_ENV: z
+      .enum(["development", "test", "production"])
+      .default("development"),
+    PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+    MONGODB_URI: z.string().trim().optional().default(""),
+    JWT_SECRET: z.string().trim().optional().default(""),
+    TOTP_ENCRYPTION_KEY: z.string().trim().optional().default(""),
+    CLOUDINARY_URL: z.string().trim().optional().default(""),
+    OWNER_WHATSAPP_NUMBER: z.string().trim().optional().default(""),
+    ADMIN_IDENTIFIER: z.string().trim().optional().default(""),
+  })
+  .superRefine((data, ctx) => {
+    if (data.NODE_ENV === "production" && !data.MONGODB_URI) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["MONGODB_URI"],
+        message: "MONGODB_URI is required in production",
+      });
+    }
+
+    if (data.MONGODB_URI && !mongoUriPattern.test(data.MONGODB_URI)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["MONGODB_URI"],
+        message: "MONGODB_URI must start with mongodb:// or mongodb+srv://",
+      });
+    }
+  });
+
+/**
+ * Parse and validate environment variables using Zod.
+ * Fails fast with clear configuration errors without exposing secret values.
+ */
+export function parseEnv(rawEnv = process.env) {
+  const result = envSchema.safeParse(rawEnv);
+
+  if (!result.success) {
+    const details = result.error.issues
+      .map((issue) => `- ${issue.path.join(".") || "env"}: ${issue.message}`)
+      .join("\n");
+    throw new Error(`Invalid environment configuration:\n${details}`);
+  }
+
+  return {
+    nodeEnv: result.data.NODE_ENV,
+    port: result.data.PORT,
+    mongodbUri: result.data.MONGODB_URI,
+    jwtSecret: result.data.JWT_SECRET,
+    totpEncryptionKey: result.data.TOTP_ENCRYPTION_KEY,
+    cloudinaryUrl: result.data.CLOUDINARY_URL,
+    ownerWhatsappNumber: result.data.OWNER_WHATSAPP_NUMBER,
+    adminIdentifier: result.data.ADMIN_IDENTIFIER,
+  };
+}
+
+export const env = parseEnv(process.env);
