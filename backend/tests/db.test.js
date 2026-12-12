@@ -208,4 +208,112 @@ describe("Serverless database initialization", () => {
     assert.equal(body.success, true);
     assert.equal(body.data.database, "disconnected");
   });
+
+  it("reconnects after an unexpected disconnect and reuses cached connection when healthy", async () => {
+    let connectorCalls = 0;
+    const firstConn = { readyState: 1, id: "conn-1" };
+    const secondConn = { readyState: 1, id: "conn-2" };
+
+    const connector = async () => {
+      connectorCalls += 1;
+      return { connection: connectorCalls === 1 ? firstConn : secondConn };
+    };
+
+    // 1. Initial successful connection
+    const initial = await connectDatabase(
+      "mongodb://localhost:27017/nutrigram",
+      connector
+    );
+    assert.equal(initial, firstConn);
+    assert.equal(connectorCalls, 1);
+
+    // Subsequent call while connected reuses cached connection
+    const cached = await connectDatabase(
+      "mongodb://localhost:27017/nutrigram",
+      connector
+    );
+    assert.equal(cached, firstConn);
+    assert.equal(connectorCalls, 1);
+
+    // 2. Simulate unexpected disconnect
+    firstConn.readyState = 0;
+
+    // 3. Reconnects with a fresh connection
+    const reconnected = await connectDatabase(
+      "mongodb://localhost:27017/nutrigram",
+      connector
+    );
+    assert.equal(reconnected, secondConn);
+    assert.equal(connectorCalls, 2);
+  });
+
+  it("deduplicates concurrent reconnection attempts after an unexpected disconnect", async () => {
+    let connectorCalls = 0;
+    const firstConn = { readyState: 1, id: "conn-1" };
+    const secondConn = { readyState: 1, id: "conn-2" };
+    let resolveReconnect;
+
+    const connector = () => {
+      connectorCalls += 1;
+      if (connectorCalls === 1) {
+        return Promise.resolve({ connection: firstConn });
+      }
+      return new Promise((resolve) => {
+        resolveReconnect = () => resolve({ connection: secondConn });
+      });
+    };
+
+    await connectDatabase("mongodb://localhost:27017/nutrigram", connector);
+    firstConn.readyState = 0;
+
+    // Concurrent calls during reconnection share one attempt
+    const p1 = connectDatabase("mongodb://localhost:27017/nutrigram", connector);
+    const p2 = connectDatabase("mongodb://localhost:27017/nutrigram", connector);
+    const p3 = connectDatabase("mongodb://localhost:27017/nutrigram", connector);
+
+    assert.equal(connectorCalls, 2);
+    resolveReconnect();
+
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    assert.equal(r1, secondConn);
+    assert.equal(r2, secondConn);
+    assert.equal(r3, secondConn);
+  });
+
+  it("allows retrying after a failed reconnection attempt", async () => {
+    let connectorCalls = 0;
+    const firstConn = { readyState: 1, id: "conn-1" };
+    const recoveredConn = { readyState: 1, id: "conn-3" };
+
+    const connector = async () => {
+      connectorCalls += 1;
+      if (connectorCalls === 1) {
+        return { connection: firstConn };
+      }
+      if (connectorCalls === 2) {
+        throw new Error("Network timeout");
+      }
+      return { connection: recoveredConn };
+    };
+
+    await connectDatabase("mongodb://localhost:27017/nutrigram", connector);
+    firstConn.readyState = 0;
+
+    // Failed reconnection returns null
+    const failed = await connectDatabase(
+      "mongodb://localhost:27017/nutrigram",
+      connector
+    );
+    assert.equal(failed, null);
+    assert.equal(connectorCalls, 2);
+
+    // Subsequent retry succeeds
+    const recovered = await connectDatabase(
+      "mongodb://localhost:27017/nutrigram",
+      connector
+    );
+    assert.equal(recovered, recoveredConn);
+    assert.equal(connectorCalls, 3);
+  });
 });
+

@@ -29,18 +29,31 @@ export function isDatabaseConnected() {
 }
 
 /**
- * Connect to MongoDB using Mongoose with connection caching across
- * repeated serverless invocations. Returns null if MONGODB_URI is not set
- * or if connection fails (handling failures gracefully).
+ * Check if either the cached connection or default Mongoose connection is active.
  */
-export async function connectDatabase(
-  uri = env.mongodbUri,
-  connector = (targetUri, options) => mongoose.connect(targetUri, options)
-) {
-  if (isDatabaseConnected()) {
-    globalCache.conn = mongoose.connection;
+function hasActiveConnection() {
+  return globalCache.conn?.readyState === 1 || isDatabaseConnected();
+}
+
+/**
+ * Connect to MongoDB using Mongoose with connection caching across
+ * repeated serverless invocations. Detects unexpected disconnects and
+ * allows a single deduplicated reconnection attempt.
+ */
+export async function connectDatabase(uri = env.mongodbUri, options = {}) {
+  const connector =
+    typeof options === "function"
+      ? options
+      : options.connector ||
+        ((targetUri, connectOpts) => mongoose.connect(targetUri, connectOpts));
+
+  if (hasActiveConnection()) {
+    globalCache.conn = globalCache.conn || mongoose.connection;
     return globalCache.conn;
   }
+
+  // Clear stale connection reference after an unexpected disconnect
+  globalCache.conn = null;
 
   if (!uri) {
     console.warn("MONGODB_URI is not set; skipping database connection.");
@@ -52,9 +65,8 @@ export async function connectDatabase(
       bufferCommands: false,
     })
       .then((mongooseInstance) => mongooseInstance.connection ?? mongooseInstance)
-      .catch((error) => {
+      .finally(() => {
         globalCache.promise = null;
-        throw error;
       });
   }
 
@@ -64,7 +76,7 @@ export async function connectDatabase(
   } catch (error) {
     globalCache.conn = null;
     globalCache.promise = null;
-    console.error("MongoDB connection failed:", error.message);
+    console.error("MongoDB connection failed:", error?.message || "Unknown error");
     return null;
   }
 }

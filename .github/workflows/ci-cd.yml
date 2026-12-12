@@ -65,6 +65,8 @@ jobs:
         run: npm run typecheck
 
       - name: Run production build
+        env:
+          BACKEND_URL: https://api.nutrigram.example.com
         run: npm run build
 
   security-hygiene:
