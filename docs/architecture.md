@@ -19,12 +19,12 @@ nutrigram/
 - **Planned Portals (Phase 2+):**
   - **Customer Portal:** Product catalogue, search/category filters, persistent cart, checkout, order history, and TOTP-based authentication.
   - **Admin Portal (`/admin`):** Order status management, inventory CRUD, customer management, and store logo upload.
-- **API Communication:** Connects to the backend via `NEXT_PUBLIC_API_URL` using HTTP-only cookie sessions.
+- **API Communication (Same-Domain Routing):** Frontend requests call `/api/*` on the same origin. `next.config.mjs` rewrites `/api/:path*` to `${BACKEND_URL}/api/:path*`, enabling first-party HTTP-only cookies without CORS.
 
 ## 3. Backend Architecture (`backend/`)
 
 - **Runtime & Framework:** Node.js 20+ with Express (ES Modules).
-- **Security & Middleware:** `helmet` for security headers, `cors` configured for the frontend origin with credentials, and `cookie-parser` for HTTP-only cookies.
+- **Security & Middleware:** `helmet` for security headers and `cookie-parser` for first-party HTTP-only cookies. No CORS middleware is used because Next.js proxies `/api/*` on the same domain.
 - **Modular Layout:**
   - `src/config/` – Environment variable loading (`env.js`) and MongoDB connection helper (`db.js`).
   - `src/routes/` – Express route definitions (currently `health.routes.js`).
@@ -44,8 +44,8 @@ nutrigram/
 
 Nutrigram is designed to run on free-tier hosted services with zero local disk persistence:
 
-- **Frontend (Vercel Project 1):** Deployed from `frontend/` (`Root Directory = frontend`), configured with `NEXT_PUBLIC_API_URL`.
-- **Backend (Vercel Project 2):** Deployed from `backend/` (`Root Directory = backend`) using `vercel.json` (`@vercel/node`) routing all requests to `src/app.js`.
+- **Frontend (Vercel Project 1):** Deployed from `frontend/` (`Root Directory = frontend`), configured with `BACKEND_URL` pointing to the deployed backend URL so Next.js rewrites `/api/:path*` to the backend.
+- **Backend (Vercel Project 2):** Deployed from `backend/` (`Root Directory = backend`) using `vercel.json` (`@vercel/node`) routing all requests to `src/app.js`, configured with `MONGODB_URI`, `JWT_SECRET`, `TOTP_ENCRYPTION_KEY`, `CLOUDINARY_URL`, `OWNER_WHATSAPP_NUMBER`, and `ADMIN_IDENTIFIER`.
 - **Database:** MongoDB Atlas (`nutrigram` database) connected via Mongoose with connection reuse across serverless invocations.
 - **Media Storage:** Cloudinary for product photos and store logo.
 - **Order Finalization:** Orders are persisted in MongoDB and opened in WhatsApp with pre-filled details for the store owner.
