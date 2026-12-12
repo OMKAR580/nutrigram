@@ -44,3 +44,4 @@ describe("Environment configuration validation", () => {
     assert.ok(parsed.mongodbUri.startsWith("mongodb+srv://"));
   });
 });
+

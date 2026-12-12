@@ -110,3 +110,4 @@ describe("Request validation & centralized error handling", () => {
     assert.equal(JSON.stringify(body).includes("Sensitive internal"), false);
   });
 });
+

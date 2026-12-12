@@ -33,7 +33,10 @@ export function isDatabaseConnected() {
  * repeated serverless invocations. Returns null if MONGODB_URI is not set
  * or if connection fails (handling failures gracefully).
  */
-export async function connectDatabase(uri = env.mongodbUri) {
+export async function connectDatabase(
+  uri = env.mongodbUri,
+  connector = (targetUri, options) => mongoose.connect(targetUri, options)
+) {
   if (isDatabaseConnected()) {
     globalCache.conn = mongoose.connection;
     return globalCache.conn;
@@ -45,11 +48,10 @@ export async function connectDatabase(uri = env.mongodbUri) {
   }
 
   if (!globalCache.promise) {
-    globalCache.promise = mongoose
-      .connect(uri, {
-        bufferCommands: false,
-      })
-      .then((mongooseInstance) => mongooseInstance.connection)
+    globalCache.promise = connector(uri, {
+      bufferCommands: false,
+    })
+      .then((mongooseInstance) => mongooseInstance.connection ?? mongooseInstance)
       .catch((error) => {
         globalCache.promise = null;
         throw error;
