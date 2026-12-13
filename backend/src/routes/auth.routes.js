@@ -6,6 +6,7 @@ import {
   loginSchema,
 } from "../controllers/auth.controller.js";
 import { authRateLimiter } from "../middleware/rateLimit.middleware.js";
+import { optionalAuth } from "../middleware/auth.middleware.js";
 import { validateRequest } from "../middleware/validate.middleware.js";
 
 /**
@@ -14,6 +15,7 @@ import { validateRequest } from "../middleware/validate.middleware.js";
 export function createAuthRoutes({
   authLimiter = authRateLimiter,
   authController = createAuthController(),
+  optionalAuthMiddleware = optionalAuth,
 } = {}) {
   const router = Router();
 
@@ -37,6 +39,10 @@ export function createAuthRoutes({
     validateRequest(loginSchema),
     authController.login
   );
+
+  router.get("/auth/me", optionalAuthMiddleware, authController.me);
+
+  router.post("/auth/logout", authController.logout);
 
   return router;
 }

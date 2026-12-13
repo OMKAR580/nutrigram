@@ -5,7 +5,10 @@ import {
   loginUser,
 } from "../services/auth.service.js";
 import { sendSuccess } from "../utils/apiResponse.js";
-import { setSessionCookie } from "../utils/sessionCookie.js";
+import {
+  setSessionCookie,
+  clearSessionCookie,
+} from "../utils/sessionCookie.js";
 
 export const registerSchema = {
   body: z.object({
@@ -61,6 +64,7 @@ export function createAuthController({
   verifySignup = verifyCustomerSignup,
   loginAccount = loginUser,
   setCookie = setSessionCookie,
+  clearCookie = clearSessionCookie,
 } = {}) {
   return {
     async register(req, res, next) {
@@ -90,6 +94,28 @@ export function createAuthController({
       } catch (err) {
         return next(err);
       }
+    },
+
+    me(req, res) {
+      if (!req.user) {
+        return sendSuccess(res, null, 200);
+      }
+
+      return sendSuccess(
+        res,
+        {
+          name: req.user.name ?? null,
+          email: req.user.email ?? null,
+          phone: req.user.mobile ?? null,
+          role: req.user.role,
+        },
+        200
+      );
+    },
+
+    logout(_req, res) {
+      clearCookie(res);
+      return sendSuccess(res, null, 200);
     },
   };
 }

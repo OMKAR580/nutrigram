@@ -24,6 +24,47 @@ function buildSafeUser(user) {
 }
 
 /**
+ * Resolve the authenticated active user from the session cookie and MongoDB.
+ * Throws 403 for blocked accounts and 503 on database failures.
+ */
+async function resolveSessionUser(req, { userModel, verifyToken }) {
+  const token = req.cookies?.[SESSION_COOKIE_NAME];
+  if (typeof token !== "string" || !token.trim()) {
+    return { authenticated: false, user: null };
+  }
+
+  let verification;
+  try {
+    verification = verifyToken(token);
+  } catch {
+    return { authenticated: false, user: null };
+  }
+
+  if (!verification?.valid || !verification.claims?.userId) {
+    return { authenticated: false, user: null };
+  }
+
+  let user;
+  try {
+    user = await userModel
+      .findById(verification.claims.userId)
+      .select(SAFE_USER_SELECT);
+  } catch {
+    throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+  }
+
+  if (!user) {
+    return { authenticated: false, user: null };
+  }
+
+  if (user.status === "blocked") {
+    throw new AppError(403, "ACCOUNT_BLOCKED", "Account is blocked");
+  }
+
+  return { authenticated: true, user: buildSafeUser(user) };
+}
+
+/**
  * Authenticate requests from the HTTP-only session cookie and re-read
  * the user from MongoDB on every request so role/block changes apply immediately.
  */
@@ -32,43 +73,45 @@ export function createRequireAuth({
   verifyToken = verifyAuthToken,
 } = {}) {
   return async function requireAuthMiddleware(req, _res, next) {
-    const token = req.cookies?.[SESSION_COOKIE_NAME];
-    if (typeof token !== "string" || !token.trim()) {
-      return next(new AppError(401, "UNAUTHORIZED", "Please log in"));
-    }
-
-    let verification;
     try {
-      verification = verifyToken(token);
-    } catch {
-      return next(new AppError(401, "UNAUTHORIZED", "Please log in"));
-    }
+      const { authenticated, user } = await resolveSessionUser(req, {
+        userModel,
+        verifyToken,
+      });
 
-    if (!verification?.valid || !verification.claims?.userId) {
-      return next(new AppError(401, "UNAUTHORIZED", "Please log in"));
-    }
+      if (!authenticated) {
+        return next(new AppError(401, "UNAUTHORIZED", "Please log in"));
+      }
 
-    let user;
+      req.user = user;
+      return next();
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+/**
+ * Optionally authenticate requests (e.g. GET /api/auth/me).
+ * Treats missing/invalid/expired/deleted sessions as guest (req.user = null),
+ * while still refusing blocked accounts (403) and DB failures (503).
+ */
+export function createOptionalAuth({
+  userModel = User,
+  verifyToken = verifyAuthToken,
+} = {}) {
+  return async function optionalAuthMiddleware(req, _res, next) {
     try {
-      user = await userModel
-        .findById(verification.claims.userId)
-        .select(SAFE_USER_SELECT);
-    } catch {
-      return next(
-        new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable")
-      );
-    }
+      const { authenticated, user } = await resolveSessionUser(req, {
+        userModel,
+        verifyToken,
+      });
 
-    if (!user) {
-      return next(new AppError(401, "UNAUTHORIZED", "Please log in"));
+      req.user = authenticated ? user : null;
+      return next();
+    } catch (err) {
+      return next(err);
     }
-
-    if (user.status === "blocked") {
-      return next(new AppError(403, "ACCOUNT_BLOCKED", "Account is blocked"));
-    }
-
-    req.user = buildSafeUser(user);
-    return next();
   };
 }
 
@@ -88,3 +131,4 @@ export function requireAdmin(req, _res, next) {
 }
 
 export const requireAuth = createRequireAuth();
+export const optionalAuth = createOptionalAuth();
