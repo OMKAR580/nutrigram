@@ -80,9 +80,9 @@ export async function registerCustomer(
 
   if (matchesAdminIdentifier(parsed, adminIdentifier)) {
     throw new AppError(
-      403,
-      "ADMIN_REGISTRATION_FORBIDDEN",
-      "This identifier cannot be registered publicly"
+      409,
+      "ACCOUNT_EXISTS",
+      "Account already exists. Please log in."
     );
   }
 
@@ -176,3 +176,4 @@ export async function registerCustomer(
     manualKey: secret,
   };
 }
+

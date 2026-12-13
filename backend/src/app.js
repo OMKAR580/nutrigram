@@ -4,6 +4,7 @@ import cookieParser from "cookie-parser";
 import healthRoutes from "./routes/health.routes.js";
 import authRoutes from "./routes/auth.routes.js";
 import { ensureDatabase } from "./middleware/db.middleware.js";
+import { requireRequestedWithHeader } from "./middleware/csrf.middleware.js";
 import { generalRateLimiter } from "./middleware/rateLimit.middleware.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.middleware.js";
 
@@ -26,7 +27,13 @@ export function createApp({
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
 
-  app.use("/api", databaseMiddleware, healthRouter, authRouter);
+  app.use(
+    "/api",
+    requireRequestedWithHeader,
+    databaseMiddleware,
+    healthRouter,
+    authRouter
+  );
 
   app.use(notFoundHandler);
   app.use(errorHandler);

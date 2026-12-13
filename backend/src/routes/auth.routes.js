@@ -3,7 +3,6 @@ import {
   createAuthController,
   registerSchema,
 } from "../controllers/auth.controller.js";
-import { requireRequestedWithHeader } from "../middleware/csrf.middleware.js";
 import { authRateLimiter } from "../middleware/rateLimit.middleware.js";
 import { validateRequest } from "../middleware/validate.middleware.js";
 
@@ -18,7 +17,6 @@ export function createAuthRoutes({
 
   router.post(
     "/auth/register",
-    requireRequestedWithHeader,
     authLimiter,
     validateRequest(registerSchema),
     authController.register
@@ -28,3 +26,4 @@ export function createAuthRoutes({
 }
 
 export default createAuthRoutes();
+

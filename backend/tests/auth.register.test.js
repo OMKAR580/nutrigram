@@ -209,7 +209,7 @@ describe("POST /api/auth/register (Signup Initiation API)", () => {
     assert.equal(body.error.message, "Account already exists. Please log in.");
   });
 
-  it("refuses public registration for the configured ADMIN_IDENTIFIER", async () => {
+  it("refuses public registration for the configured ADMIN_IDENTIFIER email with 409 ACCOUNT_EXISTS", async () => {
     const { port, userStore } = setupServer({
       adminIdentifier: "owner@nutrigram.in",
     });
@@ -227,8 +227,35 @@ describe("POST /api/auth/register (Signup Initiation API)", () => {
     });
 
     const body = await res.json();
-    assert.equal(res.status, 403);
-    assert.equal(body.error.code, "ADMIN_REGISTRATION_FORBIDDEN");
+    assert.equal(res.status, 409);
+    assert.equal(body.success, false);
+    assert.equal(body.error.code, "ACCOUNT_EXISTS");
+    assert.equal(body.error.message, "Account already exists. Please log in.");
+    assert.equal(userStore.users.length, 0);
+  });
+
+  it("refuses public registration for the configured ADMIN_IDENTIFIER mobile with 409 ACCOUNT_EXISTS", async () => {
+    const { port, userStore } = setupServer({
+      adminIdentifier: "9876543210",
+    });
+
+    const res = await fetch(`http://127.0.0.1:${port}/api/auth/register`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-requested-with": "nutrigram",
+      },
+      body: JSON.stringify({
+        name: "Fake Admin",
+        identifier: "+91 98765-43210",
+      }),
+    });
+
+    const body = await res.json();
+    assert.equal(res.status, 409);
+    assert.equal(body.success, false);
+    assert.equal(body.error.code, "ACCOUNT_EXISTS");
+    assert.equal(body.error.message, "Account already exists. Please log in.");
     assert.equal(userStore.users.length, 0);
   });
 
@@ -381,3 +408,4 @@ describe("POST /api/auth/register (Signup Initiation API)", () => {
     assert.equal(JSON.stringify(body).includes("E11000"), false);
   });
 });
+
