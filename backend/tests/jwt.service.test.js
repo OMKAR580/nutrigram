@@ -45,10 +45,22 @@ describe("JWT authentication service", () => {
     assert.equal(result.claims.role, "admin");
   });
 
-  it("rejects expired tokens", () => {
-    const expiredToken = signAuthToken(
+  it("ignores caller-supplied expiry overrides and always uses 7-day lifetime", () => {
+    const token = signAuthToken(
       { userId: "user-123", role: "customer" },
-      { secret: TEST_SECRET, expiresIn: -10 }
+      { secret: TEST_SECRET, expiresIn: "1h" }
+    );
+    const result = verifyAuthToken(token, { secret: TEST_SECRET });
+
+    assert.equal(result.valid, true);
+    assert.equal(result.claims.exp - result.claims.iat, 7 * 24 * 60 * 60);
+  });
+
+  it("rejects expired tokens", () => {
+    const expiredToken = jwt.sign(
+      { sub: "user-123", role: "customer" },
+      TEST_SECRET,
+      { algorithm: "HS256", expiresIn: -10 }
     );
 
     const result = verifyAuthToken(expiredToken, { secret: TEST_SECRET });
@@ -94,12 +106,22 @@ describe("JWT authentication service", () => {
       { algorithm: "HS256", expiresIn: "7d" }
     );
 
+    const missingIat = jwt.sign(
+      { sub: "user-123", role: "customer" },
+      TEST_SECRET,
+      { algorithm: "HS256", expiresIn: "7d", noTimestamp: true }
+    );
+
     assert.equal(
       verifyAuthToken(missingSub, { secret: TEST_SECRET }).reason,
       "INVALID_CLAIMS"
     );
     assert.equal(
       verifyAuthToken(badRole, { secret: TEST_SECRET }).reason,
+      "INVALID_CLAIMS"
+    );
+    assert.equal(
+      verifyAuthToken(missingIat, { secret: TEST_SECRET }).reason,
       "INVALID_CLAIMS"
     );
   });
@@ -150,3 +172,4 @@ describe("JWT authentication service", () => {
     );
   });
 });
+

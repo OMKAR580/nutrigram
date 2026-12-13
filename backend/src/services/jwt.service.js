@@ -10,7 +10,7 @@ const MIN_SECRET_LENGTH = 32;
 const verifiedClaimsSchema = z.object({
   sub: z.string().trim().min(1),
   role: z.enum(USER_ROLES),
-  iat: z.number().int().optional(),
+  iat: z.number().int(),
   exp: z.number().int(),
 });
 
@@ -55,7 +55,7 @@ export function signAuthToken({ userId, role } = {}, options = {}) {
 
   return jwt.sign({ sub: cleanUserId, role }, secret, {
     algorithm: JWT_ALGORITHM,
-    expiresIn: options.expiresIn ?? JWT_EXPIRES_IN,
+    expiresIn: JWT_EXPIRES_IN,
   });
 }
 
@@ -109,3 +109,4 @@ export function verifyAuthToken(token, options = {}) {
     },
   };
 }
+
