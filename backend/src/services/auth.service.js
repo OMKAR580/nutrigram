@@ -2,6 +2,8 @@ import { User, normalizeEmail, normalizeMobile } from "../models/User.js";
 import { env } from "../config/env.js";
 import { createTotpEnrollment } from "./totp.service.js";
 import { encryptTotpSecret } from "./totp-encryption.service.js";
+import { verifyAndConsumeTotp } from "./auth-security.service.js";
+import { signAuthToken } from "./jwt.service.js";
 import { AppError } from "../utils/appError.js";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -174,6 +176,108 @@ export async function registerCustomer(
   return {
     qrCodeDataUrl,
     manualKey: secret,
+  };
+}
+
+const INVALID_SIGNUP_CODE_MESSAGE =
+  "Invalid or expired code. Check your authenticator app.";
+
+/**
+ * Step 2 of customer signup (POST /api/auth/register/verify):
+ * Verify the first 6-digit TOTP code, consume the matched step,
+ * atomically mark the pending account verified (totp.enabled = true),
+ * and sign a 7-day JWT session token.
+ */
+export async function verifyCustomerSignup(
+  { identifier, code },
+  {
+    userModel = User,
+    verifyTotpAndConsume = verifyAndConsumeTotp,
+    signToken = signAuthToken,
+    now = Date.now(),
+    encryptionKey,
+    jwtSecret,
+  } = {}
+) {
+  const parsed = parseIdentifier(identifier);
+
+  let existingUser;
+  try {
+    existingUser = await userModel
+      .findOne(parsed.query)
+      .select("_id name role status totp.enabled +totp.secret +totp.lastUsedStep");
+  } catch {
+    throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+  }
+
+  if (!existingUser) {
+    throw new AppError(400, "INVALID_SIGNUP_CODE", INVALID_SIGNUP_CODE_MESSAGE);
+  }
+
+  if (existingUser.totp?.enabled === true) {
+    throw new AppError(
+      409,
+      "ACCOUNT_EXISTS",
+      "Account already exists. Please log in."
+    );
+  }
+
+  if (existingUser.status === "blocked") {
+    throw new AppError(403, "ACCOUNT_BLOCKED", "Account is blocked");
+  }
+
+  const verification = await verifyTotpAndConsume({
+    userId: existingUser._id,
+    token: code,
+    encryptedSecret: existingUser.totp?.secret,
+    now,
+    encryptionKey,
+    userModel,
+  });
+
+  if (!verification.valid) {
+    throw new AppError(400, "INVALID_SIGNUP_CODE", INVALID_SIGNUP_CODE_MESSAGE);
+  }
+
+  let verifiedUser;
+  try {
+    verifiedUser = await userModel.findOneAndUpdate(
+      {
+        _id: existingUser._id,
+        "totp.enabled": false,
+        "totp.lastUsedStep": verification.matchedStep,
+      },
+      {
+        $set: { "totp.enabled": true },
+      },
+      {
+        new: true,
+        select: "_id name role",
+      }
+    );
+  } catch {
+    throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+  }
+
+  if (!verifiedUser) {
+    throw new AppError(
+      409,
+      "ACCOUNT_EXISTS",
+      "Account already exists. Please log in."
+    );
+  }
+
+  const token = signToken(
+    { userId: verifiedUser._id, role: verifiedUser.role },
+    { secret: jwtSecret }
+  );
+
+  return {
+    user: {
+      name: verifiedUser.name,
+      role: verifiedUser.role,
+    },
+    token,
   };
 }
 

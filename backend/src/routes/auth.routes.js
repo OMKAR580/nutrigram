@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   createAuthController,
   registerSchema,
+  verifyRegisterSchema,
 } from "../controllers/auth.controller.js";
 import { authRateLimiter } from "../middleware/rateLimit.middleware.js";
 import { validateRequest } from "../middleware/validate.middleware.js";
@@ -20,6 +21,13 @@ export function createAuthRoutes({
     authLimiter,
     validateRequest(registerSchema),
     authController.register
+  );
+
+  router.post(
+    "/auth/register/verify",
+    authLimiter,
+    validateRequest(verifyRegisterSchema),
+    authController.verifyRegister
   );
 
   return router;

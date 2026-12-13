@@ -1,6 +1,10 @@
 import { z } from "zod";
-import { registerCustomer } from "../services/auth.service.js";
+import {
+  registerCustomer,
+  verifyCustomerSignup,
+} from "../services/auth.service.js";
 import { sendSuccess } from "../utils/apiResponse.js";
+import { setSessionCookie } from "../utils/sessionCookie.js";
 
 export const registerSchema = {
   body: z.object({
@@ -17,15 +21,46 @@ export const registerSchema = {
   }),
 };
 
+export const verifyRegisterSchema = {
+  body: z.object({
+    identifier: z
+      .string({ required_error: "Email or mobile number is required" })
+      .trim()
+      .min(1, "Email or mobile number is required")
+      .max(100, "Identifier cannot exceed 100 characters"),
+    code: z
+      .string({ required_error: "Verification code is required" })
+      .trim()
+      .regex(
+        /^\d{6}$/,
+        "Invalid or expired code. Check your authenticator app."
+      ),
+  }),
+};
+
 /**
  * Create authentication route controllers with injectable services for testing.
  */
-export function createAuthController({ registerUser = registerCustomer } = {}) {
+export function createAuthController({
+  registerUser = registerCustomer,
+  verifySignup = verifyCustomerSignup,
+  setCookie = setSessionCookie,
+} = {}) {
   return {
     async register(req, res, next) {
       try {
         const result = await registerUser(req.body);
         return sendSuccess(res, result, 201);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async verifyRegister(req, res, next) {
+      try {
+        const { user, token } = await verifySignup(req.body);
+        setCookie(res, token);
+        return sendSuccess(res, user, 200);
       } catch (err) {
         return next(err);
       }
