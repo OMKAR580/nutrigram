@@ -2,7 +2,12 @@ import { User, normalizeEmail, normalizeMobile } from "../models/User.js";
 import { env } from "../config/env.js";
 import { createTotpEnrollment } from "./totp.service.js";
 import { encryptTotpSecret } from "./totp-encryption.service.js";
-import { verifyAndConsumeTotp } from "./auth-security.service.js";
+import {
+  isAccountLocked,
+  recordFailedAuthAttempt,
+  resetAuthSecurityState,
+  verifyAndConsumeTotp,
+} from "./auth-security.service.js";
 import { signAuthToken } from "./jwt.service.js";
 import { AppError } from "../utils/appError.js";
 
@@ -276,6 +281,104 @@ export async function verifyCustomerSignup(
     user: {
       name: verifiedUser.name,
       role: verifiedUser.role,
+    },
+    token,
+  };
+}
+
+const INVALID_LOGIN_MESSAGE = "Invalid details or code";
+const ACCOUNT_LOCKED_MESSAGE = "Too many wrong codes. Try again in 15 minutes.";
+
+/**
+ * Customer/admin TOTP login (POST /api/auth/login):
+ * Validates account eligibility, enforces 15-minute lockout, verifies & consumes
+ * TOTP step atomically, conditionally resets security state, and signs a 7-day JWT.
+ */
+export async function loginUser(
+  { identifier, code },
+  {
+    userModel = User,
+    checkAccountLocked = isAccountLocked,
+    verifyTotpAndConsume = verifyAndConsumeTotp,
+    recordFailedAttempt = recordFailedAuthAttempt,
+    resetSecurityState = resetAuthSecurityState,
+    signToken = signAuthToken,
+    now = Date.now(),
+    encryptionKey,
+    jwtSecret,
+  } = {}
+) {
+  const parsed = parseIdentifier(identifier);
+
+  let existingUser;
+  try {
+    existingUser = await userModel
+      .findOne(parsed.query)
+      .select(
+        "_id name role status totp.enabled +totp.secret +totp.lastUsedStep security"
+      );
+  } catch {
+    throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+  }
+
+  if (
+    !existingUser ||
+    existingUser.totp?.enabled !== true ||
+    existingUser.status === "blocked"
+  ) {
+    throw new AppError(401, "INVALID_CREDENTIALS", INVALID_LOGIN_MESSAGE);
+  }
+
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const nowMs = nowDate.getTime();
+
+  const lockStatus = checkAccountLocked(existingUser, nowDate);
+  if (lockStatus.locked) {
+    throw new AppError(429, "ACCOUNT_LOCKED", ACCOUNT_LOCKED_MESSAGE);
+  }
+
+  const verification = await verifyTotpAndConsume({
+    userId: existingUser._id,
+    token: code,
+    encryptedSecret: existingUser.totp?.secret,
+    now: nowMs,
+    encryptionKey,
+    userModel,
+  });
+
+  if (!verification.valid) {
+    const failureResult = await recordFailedAttempt({
+      userId: existingUser._id,
+      now: nowDate,
+      userModel,
+    });
+
+    if (failureResult.locked) {
+      throw new AppError(429, "ACCOUNT_LOCKED", ACCOUNT_LOCKED_MESSAGE);
+    }
+
+    throw new AppError(401, "INVALID_CREDENTIALS", INVALID_LOGIN_MESSAGE);
+  }
+
+  const resetResult = await resetSecurityState({
+    userId: existingUser._id,
+    now: nowDate,
+    userModel,
+  });
+
+  if (!resetResult.reset) {
+    throw new AppError(429, "ACCOUNT_LOCKED", ACCOUNT_LOCKED_MESSAGE);
+  }
+
+  const token = signToken(
+    { userId: existingUser._id, role: existingUser.role },
+    { secret: jwtSecret }
+  );
+
+  return {
+    user: {
+      name: existingUser.name,
+      role: existingUser.role,
     },
     token,
   };

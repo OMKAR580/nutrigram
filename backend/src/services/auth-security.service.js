@@ -209,16 +209,32 @@ export async function recordFailedAuthAttempt({
 }
 
 /**
- * Reset failedAttempts and clear any expired lock after successful login.
+ * Conditionally reset failedAttempts and clear an expired lock after successful
+ * login. Refuses reset if an active lock (lockUntil > now) exists, preventing
+ * concurrent login attempts from clearing a lock applied by another request.
  */
-export async function resetAuthSecurityState({ userId, userModel = User } = {}) {
+export async function resetAuthSecurityState({
+  userId,
+  now = new Date(),
+  userModel = User,
+} = {}) {
   if (!userId) {
     throw new AppError(400, "INVALID_USER", "User ID is required");
   }
 
+  const nowDate = now instanceof Date ? now : new Date(now);
+
+  let updatedUser;
   try {
-    return await userModel.findByIdAndUpdate(
-      userId,
+    updatedUser = await userModel.findOneAndUpdate(
+      {
+        _id: userId,
+        $or: [
+          { "security.lockUntil": null },
+          { "security.lockUntil": { $exists: false } },
+          { "security.lockUntil": { $lte: nowDate } },
+        ],
+      },
       {
         $set: {
           "security.failedAttempts": 0,
@@ -233,4 +249,11 @@ export async function resetAuthSecurityState({ userId, userModel = User } = {}) 
   } catch {
     throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
   }
+
+  if (!updatedUser) {
+    return { reset: false, reason: "ACCOUNT_LOCKED" };
+  }
+
+  return { reset: true, user: updatedUser };
 }
+

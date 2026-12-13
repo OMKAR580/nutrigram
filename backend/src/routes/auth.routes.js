@@ -3,6 +3,7 @@ import {
   createAuthController,
   registerSchema,
   verifyRegisterSchema,
+  loginSchema,
 } from "../controllers/auth.controller.js";
 import { authRateLimiter } from "../middleware/rateLimit.middleware.js";
 import { validateRequest } from "../middleware/validate.middleware.js";
@@ -28,6 +29,13 @@ export function createAuthRoutes({
     authLimiter,
     validateRequest(verifyRegisterSchema),
     authController.verifyRegister
+  );
+
+  router.post(
+    "/auth/login",
+    authLimiter,
+    validateRequest(loginSchema),
+    authController.login
   );
 
   return router;

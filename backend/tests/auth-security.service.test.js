@@ -61,6 +61,16 @@ function createMockUserModel(initialState = {}) {
           return null;
         }
 
+        // Conditional reset ($set object)
+        if (!Array.isArray(update) && update?.$set) {
+          state.security.failedAttempts = update.$set["security.failedAttempts"];
+          state.security.lockUntil = update.$set["security.lockUntil"];
+          return {
+            _id: state._id,
+            security: { ...state.security },
+          };
+        }
+
         const nextAttempts = (state.security.failedAttempts || 0) + 1;
         if (nextAttempts >= MAX_FAILED_ATTEMPTS) {
           state.security.failedAttempts = 0;
@@ -263,9 +273,28 @@ describe("Failed attempts & 15-minute account lockout", () => {
     assert.equal(postExpiryFailure.failedAttempts, 1);
 
     // Successful authentication resets failedAttempts and clears lockUntil
-    await resetAuthSecurityState({ userId: "user-1", userModel });
+    const resetRes = await resetAuthSecurityState({
+      userId: "user-1",
+      now: afterExpiryTime,
+      userModel,
+    });
+    assert.equal(resetRes.reset, true);
     assert.equal(userModel.state.security.failedAttempts, 0);
     assert.equal(userModel.state.security.lockUntil, null);
+
+    // Conditional reset refuses to clear an active lock
+    const activeLockUser = createMockUserModel({
+      failedAttempts: 0,
+      lockUntil: new Date(BASE_NOW_MS + LOCKOUT_DURATION_MS),
+    });
+    const blockedReset = await resetAuthSecurityState({
+      userId: "user-1",
+      now: new Date(BASE_NOW_MS + 60_000),
+      userModel: activeLockUser,
+    });
+    assert.equal(blockedReset.reset, false);
+    assert.equal(blockedReset.reason, "ACCOUNT_LOCKED");
+    assert.ok(activeLockUser.state.security.lockUntil !== null);
   });
 
   it("enforces the 5-attempt lockout threshold under concurrent failed attempts", async () => {
@@ -287,3 +316,4 @@ describe("Failed attempts & 15-minute account lockout", () => {
     );
   });
 });
+
