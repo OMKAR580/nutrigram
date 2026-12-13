@@ -59,18 +59,45 @@ describe("Environment configuration validation", () => {
     );
   });
 
+  it("fails fast in production when JWT_SECRET is missing", () => {
+    assert.throws(
+      () =>
+        parseEnv({
+          NODE_ENV: "production",
+          MONGODB_URI: "mongodb+srv://user:pass@cluster.mongodb.net/nutrigram",
+          TOTP_ENCRYPTION_KEY: "a".repeat(64),
+        }),
+      /JWT_SECRET is required in production/
+    );
+  });
+
+  it("rejects weak JWT_SECRET shorter than 32 characters without leaking the value", () => {
+    const weakSecret = "too-short-secret";
+    assert.throws(
+      () => parseEnv({ JWT_SECRET: weakSecret }),
+      (err) => {
+        assert.match(err.message, /JWT_SECRET must be at least 32 characters/);
+        assert.equal(err.message.includes(weakSecret), false);
+        return true;
+      }
+    );
+  });
+
   it("accepts valid production configuration", () => {
     const testHexKey = "a".repeat(64);
+    const testJwtSecret = "b".repeat(64);
     const parsed = parseEnv({
       NODE_ENV: "production",
       PORT: "4000",
       MONGODB_URI: "mongodb+srv://user:pass@cluster.mongodb.net/nutrigram",
       TOTP_ENCRYPTION_KEY: testHexKey,
+      JWT_SECRET: testJwtSecret,
     });
     assert.equal(parsed.nodeEnv, "production");
     assert.equal(parsed.port, 4000);
     assert.ok(parsed.mongodbUri.startsWith("mongodb+srv://"));
     assert.equal(parsed.totpEncryptionKey, testHexKey);
+    assert.equal(parsed.jwtSecret, testJwtSecret);
   });
 });
 
