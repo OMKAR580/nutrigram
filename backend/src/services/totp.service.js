@@ -1,4 +1,4 @@
-import { generateSecret, generateURI } from "otplib";
+import { authenticator } from "otplib";
 import QRCode from "qrcode";
 
 export const TOTP_ISSUER = "Nutrigram";
@@ -7,7 +7,7 @@ export const TOTP_ISSUER = "Nutrigram";
  * Generate a cryptographically secure Base32 TOTP secret (RFC 6238).
  */
 export function generateTotpSecret() {
-  return generateSecret();
+  return authenticator.generateSecret();
 }
 
 /**
@@ -35,11 +35,7 @@ export function generateTotpUri({
     throw new Error("Issuer is required to generate provisioning URI.");
   }
 
-  return generateURI({
-    issuer: cleanIssuer,
-    label: cleanIdentifier,
-    secret: cleanSecret,
-  });
+  return authenticator.keyuri(cleanIdentifier, cleanIssuer, cleanSecret);
 }
 
 /**
@@ -73,3 +69,4 @@ export async function createTotpEnrollment({ identifier } = {}) {
     qrCodeDataUrl,
   };
 }
+
