@@ -1,27 +1,46 @@
 import express from "express";
 import helmet from "helmet";
-import cors from "cors";
 import cookieParser from "cookie-parser";
-import { env } from "./config/env.js";
 import healthRoutes from "./routes/health.routes.js";
+import authRoutes from "./routes/auth.routes.js";
+import { ensureDatabase } from "./middleware/db.middleware.js";
+import { requireRequestedWithHeader } from "./middleware/csrf.middleware.js";
+import { generalRateLimiter } from "./middleware/rateLimit.middleware.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.middleware.js";
 
-const app = express();
+/**
+ * Create the Express application instance.
+ * Exported as a factory for testability alongside the default app export.
+ */
+export function createApp({
+  databaseMiddleware = ensureDatabase,
+  healthRouter = healthRoutes,
+  authRouter = authRoutes,
+} = {}) {
+  const app = express();
 
-app.use(helmet());
-app.use(
-  cors({
-    origin: env.frontendUrl,
-    credentials: true,
-  })
-);
-app.use(express.json({ limit: "1mb" }));
-app.use(cookieParser());
+  // Trust Vercel / reverse-proxy headers for accurate client IP rate limiting
+  app.set("trust proxy", 1);
 
-app.use("/api", healthRoutes);
+  app.use(helmet());
+  app.use(generalRateLimiter);
+  app.use(express.json({ limit: "1mb" }));
+  app.use(cookieParser());
 
-app.use(notFoundHandler);
-app.use(errorHandler);
+  app.use(
+    "/api",
+    requireRequestedWithHeader,
+    databaseMiddleware,
+    healthRouter,
+    authRouter
+  );
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
+}
+
+const app = createApp();
 
 export default app;
-

@@ -71,8 +71,8 @@ cp frontend/.env.example frontend/.env.local
 cp backend/.env.example backend/.env
 ```
 
-- `frontend/.env.example` – Sets `NEXT_PUBLIC_API_URL` (defaults to `http://localhost:4000` locally).
-- `backend/.env.example` – Placeholders for `NODE_ENV`, `PORT`, `FRONTEND_URL`, `MONGODB_URI`, `JWT_SECRET`, `TOTP_ENCRYPTION_KEY`, `CLOUDINARY_URL`, `OWNER_WHATSAPP_NUMBER`, and `ADMIN_IDENTIFIER`.
+- `frontend/.env.example` – Sets `BACKEND_URL` for Next.js server-side `/api/:path*` rewrites (`http://localhost:4000` locally, or the deployed backend URL in production). All browser API calls use same-domain `/api/*` paths with first-party cookies (no CORS).
+- `backend/.env.example` – Placeholders for `NODE_ENV`, `PORT`, `MONGODB_URI`, `JWT_SECRET`, `TOTP_ENCRYPTION_KEY`, `CLOUDINARY_URL`, `OWNER_WHATSAPP_NUMBER`, and `ADMIN_IDENTIFIER`.
 
 ## Local Development
 
@@ -106,6 +106,8 @@ Once the backend is running, verify the API is operational:
 
 ```text
 GET http://localhost:4000/api/health
+# Or through the Next.js rewrite when frontend is running:
+GET http://localhost:3000/api/health
 ```
 
 Expected response (`200 OK`):

@@ -3,11 +3,7 @@ import { env } from "./config/env.js";
 import { connectDatabase } from "./config/db.js";
 
 async function startServer() {
-  try {
-    await connectDatabase();
-  } catch (error) {
-    console.error("Database connection error:", error.message);
-  }
+  await connectDatabase();
 
   app.listen(env.port, () => {
     console.log(`Nutrigram API listening on http://localhost:${env.port}`);
@@ -15,4 +11,3 @@ async function startServer() {
 }
 
 startServer();
-
