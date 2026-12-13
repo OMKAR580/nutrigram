@@ -33,15 +33,44 @@ describe("Environment configuration validation", () => {
     assert.throws(() => parseEnv({ PORT: "99999" }), /Invalid environment/);
   });
 
+  it("fails fast in production when TOTP_ENCRYPTION_KEY is missing", () => {
+    assert.throws(
+      () =>
+        parseEnv({
+          NODE_ENV: "production",
+          MONGODB_URI: "mongodb+srv://user:pass@cluster.mongodb.net/nutrigram",
+        }),
+      /TOTP_ENCRYPTION_KEY is required in production/
+    );
+  });
+
+  it("rejects TOTP_ENCRYPTION_KEY that is not 64 hex characters without leaking the value", () => {
+    const badKey = "not-a-valid-hex-secret-value";
+    assert.throws(
+      () => parseEnv({ TOTP_ENCRYPTION_KEY: badKey }),
+      (err) => {
+        assert.match(
+          err.message,
+          /TOTP_ENCRYPTION_KEY must be exactly 64 hexadecimal characters/
+        );
+        assert.equal(err.message.includes(badKey), false);
+        return true;
+      }
+    );
+  });
+
   it("accepts valid production configuration", () => {
+    const testHexKey = "a".repeat(64);
     const parsed = parseEnv({
       NODE_ENV: "production",
       PORT: "4000",
       MONGODB_URI: "mongodb+srv://user:pass@cluster.mongodb.net/nutrigram",
+      TOTP_ENCRYPTION_KEY: testHexKey,
     });
     assert.equal(parsed.nodeEnv, "production");
     assert.equal(parsed.port, 4000);
     assert.ok(parsed.mongodbUri.startsWith("mongodb+srv://"));
+    assert.equal(parsed.totpEncryptionKey, testHexKey);
   });
 });
 

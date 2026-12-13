@@ -2,6 +2,7 @@ import "dotenv/config";
 import { z } from "zod";
 
 const mongoUriPattern = /^mongodb(\+srv)?:\/\/.+/;
+const hex64Pattern = /^[0-9a-fA-F]{64}$/;
 
 const envSchema = z
   .object({
@@ -30,6 +31,26 @@ const envSchema = z
         code: z.ZodIssueCode.custom,
         path: ["MONGODB_URI"],
         message: "MONGODB_URI must start with mongodb:// or mongodb+srv://",
+      });
+    }
+
+    if (data.NODE_ENV === "production" && !data.TOTP_ENCRYPTION_KEY) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["TOTP_ENCRYPTION_KEY"],
+        message: "TOTP_ENCRYPTION_KEY is required in production",
+      });
+    }
+
+    if (
+      data.TOTP_ENCRYPTION_KEY &&
+      !hex64Pattern.test(data.TOTP_ENCRYPTION_KEY)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["TOTP_ENCRYPTION_KEY"],
+        message:
+          "TOTP_ENCRYPTION_KEY must be exactly 64 hexadecimal characters",
       });
     }
   });
