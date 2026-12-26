@@ -4,11 +4,21 @@ import { AppError } from "../utils/appError.js";
 
 export const MAX_PUBLIC_PRODUCTS = 500;
 const OBJECT_ID_HEX_REGEX = /^[a-fA-F0-9]{24}$/;
+const ALLOWED_PRODUCT_FIELDS = [
+  "name",
+  "description",
+  "category",
+  "packSize",
+  "price",
+  "discountPercent",
+  "stock",
+  "shown",
+];
 
 /**
  * Serialize a Product document or plain record safely without internal metadata.
  */
-function serializePublicProduct(doc) {
+function serializeProduct(doc) {
   if (typeof doc.toSafeJSON === "function") {
     return doc.toSafeJSON();
   }
@@ -21,6 +31,26 @@ function serializePublicProduct(doc) {
     ...plain,
     finalPrice: calculateFinalPrice(plain.price, plain.discountPercent ?? 0),
   };
+}
+
+function assertValidObjectId(productId) {
+  if (
+    typeof productId !== "string" ||
+    !OBJECT_ID_HEX_REGEX.test(productId) ||
+    !mongoose.Types.ObjectId.isValid(productId)
+  ) {
+    throw new AppError(404, "PRODUCT_NOT_FOUND", "Product not found");
+  }
+}
+
+function pickAllowedFields(input) {
+  const result = {};
+  for (const field of ALLOWED_PRODUCT_FIELDS) {
+    if (input[field] !== undefined) {
+      result[field] = input[field];
+    }
+  }
+  return result;
 }
 
 /**
@@ -45,7 +75,7 @@ export async function listPublicProducts(
     throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
   }
 
-  return docs.map(serializePublicProduct);
+  return docs.map(serializeProduct);
 }
 
 /**
@@ -56,13 +86,7 @@ export async function getPublicProductById(
   productId,
   { productModel = Product } = {}
 ) {
-  if (
-    typeof productId !== "string" ||
-    !OBJECT_ID_HEX_REGEX.test(productId) ||
-    !mongoose.Types.ObjectId.isValid(productId)
-  ) {
-    throw new AppError(404, "PRODUCT_NOT_FOUND", "Product not found");
-  }
+  assertValidObjectId(productId);
 
   let doc;
   try {
@@ -75,5 +99,105 @@ export async function getPublicProductById(
     throw new AppError(404, "PRODUCT_NOT_FOUND", "Product not found");
   }
 
-  return serializePublicProduct(doc);
+  return serializeProduct(doc);
+}
+
+/**
+ * Retrieve complete admin inventory (including hidden products), newest first.
+ */
+export async function listAdminProducts({ productModel = Product } = {}) {
+  let docs;
+  try {
+    docs = await productModel.find({}).sort({ createdAt: -1 });
+  } catch {
+    throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+  }
+
+  return docs.map(serializeProduct);
+}
+
+/**
+ * Create a new product in the admin inventory.
+ */
+export async function createAdminProduct(
+  input,
+  { productModel = Product } = {}
+) {
+  const payload = pickAllowedFields(input);
+
+  let doc;
+  try {
+    doc = await productModel.create(payload);
+  } catch (err) {
+    if (err?.name === "ValidationError") {
+      throw new AppError(400, "VALIDATION_ERROR", "Invalid product data");
+    }
+    throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+  }
+
+  return serializeProduct(doc);
+}
+
+/**
+ * Partially update an existing product by ObjectId.
+ */
+export async function updateAdminProduct(
+  productId,
+  updates,
+  { productModel = Product } = {}
+) {
+  assertValidObjectId(productId);
+
+  const safeUpdates = pickAllowedFields(updates);
+  if (Object.keys(safeUpdates).length === 0) {
+    throw new AppError(
+      400,
+      "VALIDATION_ERROR",
+      "At least one updatable field is required"
+    );
+  }
+
+  let doc;
+  try {
+    doc = await productModel.findByIdAndUpdate(
+      productId,
+      { $set: safeUpdates },
+      { new: true, runValidators: true }
+    );
+  } catch (err) {
+    if (err?.name === "ValidationError") {
+      throw new AppError(400, "VALIDATION_ERROR", "Invalid product data");
+    }
+    throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+  }
+
+  if (!doc) {
+    throw new AppError(404, "PRODUCT_NOT_FOUND", "Product not found");
+  }
+
+  return serializeProduct(doc);
+}
+
+/**
+ * Delete an existing product document by ObjectId.
+ * Note: Cloudinary image cleanup will be added in a subsequent phase.
+ */
+export async function deleteAdminProduct(
+  productId,
+  { productModel = Product } = {}
+) {
+  assertValidObjectId(productId);
+
+  let doc;
+  try {
+    doc = await productModel.findByIdAndDelete(productId);
+  } catch {
+    throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+  }
+
+  if (!doc) {
+    throw new AppError(404, "PRODUCT_NOT_FOUND", "Product not found");
+  }
+
+  return { deleted: true, id: String(doc._id) };
 }
