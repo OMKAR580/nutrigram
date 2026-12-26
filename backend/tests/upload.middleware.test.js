@@ -100,6 +100,59 @@ describe("Image magic-byte & structural validation", () => {
     );
   });
 
+  it("validates PNG bitDepth and colorType as compatible pairs", () => {
+    const validPairs = [
+      [0, 1],
+      [0, 2],
+      [0, 4],
+      [0, 8],
+      [0, 16],
+      [2, 8],
+      [2, 16],
+      [3, 1],
+      [3, 2],
+      [3, 4],
+      [3, 8],
+      [4, 8],
+      [4, 16],
+      [6, 8],
+      [6, 16],
+    ];
+
+    for (const [colorType, bitDepth] of validPairs) {
+      const buf = Buffer.from(VALID_PNG_BUF);
+      buf[24] = bitDepth;
+      buf[25] = colorType;
+      assert.equal(
+        detectImageFormat(buf),
+        "image/png",
+        `Expected colorType=${colorType}, bitDepth=${bitDepth} to be valid`
+      );
+    }
+
+    const invalidPairs = [
+      [6, 1],
+      [6, 4],
+      [2, 4],
+      [2, 1],
+      [3, 16],
+      [4, 4],
+      [1, 8],
+      [5, 8],
+    ];
+
+    for (const [colorType, bitDepth] of invalidPairs) {
+      const buf = Buffer.from(VALID_PNG_BUF);
+      buf[24] = bitDepth;
+      buf[25] = colorType;
+      assert.equal(
+        detectImageFormat(buf),
+        null,
+        `Expected colorType=${colorType}, bitDepth=${bitDepth} to be rejected`
+      );
+    }
+  });
+
   it("rejects WebP containing only RIFF/WEBP, invalid RIFF size, or truncated chunk", () => {
     // Only 12-byte RIFF....WEBP
     assert.equal(detectImageFormat(VALID_WEBP_BUF.subarray(0, 12)), null);

@@ -11,8 +11,13 @@ export const BAD_IMAGE_MESSAGE = "Upload a JPG, PNG or WebP image under 2 MB";
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const PNG_IHDR_LENGTH = 13;
 const PNG_MIN_LENGTH = 8 + 4 + 4 + PNG_IHDR_LENGTH + 4; // 33 bytes
-const PNG_VALID_BIT_DEPTHS = new Set([1, 2, 4, 8, 16]);
-const PNG_VALID_COLOR_TYPES = new Set([0, 2, 3, 4, 6]);
+const PNG_ALLOWED_BIT_DEPTHS_BY_COLOR_TYPE = new Map([
+  [0, new Set([1, 2, 4, 8, 16])],
+  [2, new Set([8, 16])],
+  [3, new Set([1, 2, 4, 8])],
+  [4, new Set([8, 16])],
+  [6, new Set([8, 16])],
+]);
 const WEBP_VALID_CHUNKS = new Set(["VP8 ", "VP8L", "VP8X"]);
 
 function isValidJpegStructure(buffer) {
@@ -103,11 +108,12 @@ function isValidPngStructure(buffer) {
   const filter = buffer[27];
   const interlace = buffer[28];
 
+  const allowedBitDepths = PNG_ALLOWED_BIT_DEPTHS_BY_COLOR_TYPE.get(colorType);
+
   return (
     width > 0 &&
     height > 0 &&
-    PNG_VALID_BIT_DEPTHS.has(bitDepth) &&
-    PNG_VALID_COLOR_TYPES.has(colorType) &&
+    Boolean(allowedBitDepths?.has(bitDepth)) &&
     compression === 0 &&
     filter === 0 &&
     (interlace === 0 || interlace === 1)
