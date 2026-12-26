@@ -1,5 +1,6 @@
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { Writable } from "node:stream";
 import { v2 as cloudinarySdk } from "cloudinary";
 import {
   configureCloudinary,
@@ -7,8 +8,12 @@ import {
   resetCloudinaryConfig,
 } from "../src/config/cloudinary.js";
 import {
+  PRODUCT_IMAGE_FOLDER,
+  PRODUCT_IMAGE_MAX_HEIGHT,
+  PRODUCT_IMAGE_MAX_WIDTH,
   getCloudinaryClient,
   isCloudinaryConfigured,
+  uploadProductImage,
 } from "../src/services/cloudinary.service.js";
 
 const TEST_CLOUDINARY_URL = "cloudinary://testkey123:testsecret456@demo-cloud";
@@ -102,6 +107,161 @@ describe("Cloudinary configuration & service foundation", () => {
         }
       );
     }
+  });
+});
+
+function createMockUploadClient({ callbackArgs = null, throwSync = false, emitStreamError = null } = {}) {
+  const calls = [];
+  const writtenChunks = [];
+
+  const client = {
+    uploader: {
+      upload_stream(options, cb) {
+        calls.push(options);
+        if (throwSync) {
+          throw new Error("Simulated secret-containing sync error api_secret=xyz");
+        }
+
+        const writable = new Writable({
+          write(chunk, _encoding, next) {
+            writtenChunks.push(chunk);
+            next();
+          },
+          final(next) {
+            next();
+            if (emitStreamError) {
+              writable.emit("error", emitStreamError);
+            } else if (callbackArgs) {
+              cb(...callbackArgs);
+            }
+          },
+        });
+        return writable;
+      },
+    },
+  };
+
+  return { client, calls, writtenChunks };
+}
+
+describe("Cloudinary product image upload service", () => {
+  const sampleBuffer = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+  it("uploads buffer to nutrigram/products with 1200x1200 limit transformation and returns only url and publicId", async () => {
+    const { client, calls, writtenChunks } = createMockUploadClient({
+      callbackArgs: [
+        null,
+        {
+          secure_url: "https://res.cloudinary.com/demo/image/upload/v1/nutrigram/products/atta.webp",
+          public_id: "nutrigram/products/atta",
+          api_key: "should-not-leak",
+          signature: "internal-sig",
+        },
+      ],
+    });
+
+    const result = await uploadProductImage(sampleBuffer, "image/jpeg", {
+      client,
+    });
+
+    assert.deepEqual(result, {
+      url: "https://res.cloudinary.com/demo/image/upload/v1/nutrigram/products/atta.webp",
+      publicId: "nutrigram/products/atta",
+    });
+    assert.deepEqual(Object.keys(result).sort(), ["publicId", "url"]);
+    assert.equal(Buffer.concat(writtenChunks).equals(sampleBuffer), true);
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].folder, PRODUCT_IMAGE_FOLDER);
+    assert.equal(calls[0].resource_type, "image");
+    assert.equal(calls[0].transformation[0].width, PRODUCT_IMAGE_MAX_WIDTH);
+    assert.equal(calls[0].transformation[0].height, PRODUCT_IMAGE_MAX_HEIGHT);
+    assert.equal(calls[0].transformation[0].crop, "limit");
+  });
+
+  it("rejects invalid buffer and unsupported MIME arguments", async () => {
+    const { client } = createMockUploadClient();
+
+    await assert.rejects(
+      () => uploadProductImage(null, "image/jpeg", { client }),
+      (err) => err.statusCode === 400 && err.code === "INVALID_IMAGE_BUFFER"
+    );
+    await assert.rejects(
+      () => uploadProductImage(Buffer.alloc(0), "image/jpeg", { client }),
+      (err) => err.statusCode === 400 && err.code === "INVALID_IMAGE_BUFFER"
+    );
+    await assert.rejects(
+      () => uploadProductImage(sampleBuffer, "application/pdf", { client }),
+      (err) => err.statusCode === 400 && err.code === "UNSUPPORTED_IMAGE_TYPE"
+    );
+  });
+
+  it("handles Cloudinary callback errors, stream errors, and sync throws without leaking credentials", async () => {
+    const callbackErrClient = createMockUploadClient({
+      callbackArgs: [new Error("Upload failed with api_secret=supersecret123")],
+    }).client;
+    await assert.rejects(
+      () => uploadProductImage(sampleBuffer, "image/png", { client: callbackErrClient }),
+      (err) => {
+        assert.equal(err.statusCode, 502);
+        assert.equal(err.code, "IMAGE_UPLOAD_FAILED");
+        assert.equal(err.message.includes("supersecret123"), false);
+        return true;
+      }
+    );
+
+    const streamErrClient = createMockUploadClient({
+      emitStreamError: new Error("Stream failed api_key=secretkey"),
+    }).client;
+    await assert.rejects(
+      () => uploadProductImage(sampleBuffer, "image/png", { client: streamErrClient }),
+      (err) => err.statusCode === 502 && err.code === "IMAGE_UPLOAD_FAILED"
+    );
+
+    const syncErrClient = createMockUploadClient({ throwSync: true }).client;
+    await assert.rejects(
+      () => uploadProductImage(sampleBuffer, "image/webp", { client: syncErrClient }),
+      (err) =>
+        err.statusCode === 502 &&
+        err.code === "IMAGE_UPLOAD_FAILED" &&
+        !err.message.includes("xyz")
+    );
+  });
+
+  it("rejects missing, non-HTTPS, non-Cloudinary, or incomplete responses", async () => {
+    const badResponses = [
+      null,
+      {},
+      {
+        secure_url: "http://res.cloudinary.com/demo/image/upload/v1/a.jpg",
+        public_id: "nutrigram/products/a",
+      },
+      {
+        secure_url: "https://evil.example.com/a.jpg",
+        public_id: "nutrigram/products/a",
+      },
+      {
+        secure_url: "https://res.cloudinary.com/demo/image/upload/v1/a.jpg",
+        public_id: "",
+      },
+    ];
+
+    for (const badResult of badResponses) {
+      const { client } = createMockUploadClient({
+        callbackArgs: [null, badResult],
+      });
+      await assert.rejects(
+        () => uploadProductImage(sampleBuffer, "image/jpeg", { client }),
+        (err) => err.statusCode === 502 && err.code === "INVALID_UPLOAD_RESPONSE"
+      );
+    }
+  });
+
+  it("fails safely when Cloudinary is not configured", async () => {
+    await assert.rejects(
+      () => uploadProductImage(sampleBuffer, "image/jpeg", { cloudinaryUrl: "" }),
+      (err) => err.statusCode === 503 && err.code === "CLOUDINARY_NOT_CONFIGURED"
+    );
   });
 });
 
