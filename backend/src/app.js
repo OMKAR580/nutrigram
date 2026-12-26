@@ -4,6 +4,7 @@ import cookieParser from "cookie-parser";
 import healthRoutes from "./routes/health.routes.js";
 import authRoutes from "./routes/auth.routes.js";
 import productRoutes from "./routes/product.routes.js";
+import storeRoutes from "./routes/store.routes.js";
 import { ensureDatabase } from "./middleware/db.middleware.js";
 import { requireRequestedWithHeader } from "./middleware/csrf.middleware.js";
 import { generalRateLimiter } from "./middleware/rateLimit.middleware.js";
@@ -18,6 +19,7 @@ export function createApp({
   healthRouter = healthRoutes,
   authRouter = authRoutes,
   productRouter = productRoutes,
+  storeRouter = storeRoutes,
 } = {}) {
   const app = express();
 
@@ -35,7 +37,8 @@ export function createApp({
     databaseMiddleware,
     healthRouter,
     authRouter,
-    productRouter
+    productRouter,
+    storeRouter
   );
 
   app.use(notFoundHandler);
