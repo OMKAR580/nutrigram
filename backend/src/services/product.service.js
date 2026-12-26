@@ -184,12 +184,12 @@ export async function updateAdminProduct(
 }
 
 /**
- * Delete an existing product document by ObjectId.
- * Note: Cloudinary image cleanup will be added in a subsequent phase.
+ * Delete an existing product document by ObjectId and perform best-effort
+ * Cloudinary cleanup for any in-scope product image after DB deletion succeeds.
  */
 export async function deleteAdminProduct(
   productId,
-  { productModel = Product } = {}
+  { productModel = Product, deleteImage = deleteProductImage } = {}
 ) {
   assertValidObjectId(productId);
 
@@ -202,6 +202,11 @@ export async function deleteAdminProduct(
 
   if (!doc) {
     throw new AppError(404, "PRODUCT_NOT_FOUND", "Product not found");
+  }
+
+  const publicId = doc.image?.publicId;
+  if (publicId) {
+    await safeBestEffortDelete(deleteImage, publicId);
   }
 
   return { deleted: true, id: String(doc._id) };
