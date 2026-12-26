@@ -9,12 +9,15 @@ import {
 } from "../src/config/cloudinary.js";
 import {
   PRODUCT_IMAGE_FOLDER,
+  STORE_LOGO_FOLDER,
   PRODUCT_IMAGE_MAX_HEIGHT,
   PRODUCT_IMAGE_MAX_WIDTH,
   getCloudinaryClient,
   isCloudinaryConfigured,
   uploadProductImage,
   deleteProductImage,
+  uploadStoreLogo,
+  deleteStoreLogo,
 } from "../src/services/cloudinary.service.js";
 
 const TEST_CLOUDINARY_URL = "cloudinary://testkey123:testsecret456@demo-cloud";
@@ -266,22 +269,23 @@ describe("Cloudinary product image upload service", () => {
   });
 });
 
-describe("Cloudinary product image delete service", () => {
-  function createMockDeleteClient({ callbackArgs = null, throwSync = false } = {}) {
-    const calls = [];
-    const client = {
-      uploader: {
-        destroy(publicId, options, cb) {
-          calls.push({ publicId, options });
-          if (throwSync) {
-            throw new Error("Destroy failed with api_secret=topsecret");
-          }
-          cb(...callbackArgs);
-        },
+function createMockDeleteClient({ callbackArgs = null, throwSync = false } = {}) {
+  const calls = [];
+  const client = {
+    uploader: {
+      destroy(publicId, options, cb) {
+        calls.push({ publicId, options });
+        if (throwSync) {
+          throw new Error("Destroy failed with api_secret=topsecret");
+        }
+        cb(...callbackArgs);
       },
-    };
-    return { client, calls };
-  }
+    },
+  };
+  return { client, calls };
+}
+
+describe("Cloudinary product image delete service", () => {
 
   it("deletes a product image in nutrigram/products/ with resource_type=image and invalidate=true", async () => {
     const { client, calls } = createMockDeleteClient({
@@ -392,6 +396,243 @@ describe("Cloudinary product image delete service", () => {
           deleteProductImage("nutrigram/products/atta-1kg", {
             client: badResClient,
           }),
+        (err) =>
+          err.statusCode === 502 && err.code === "INVALID_DELETE_RESPONSE"
+      );
+    }
+  });
+});
+
+describe("Cloudinary store logo upload service", () => {
+  it("uploads an in-memory buffer to nutrigram/logo with 1200x1200 limit transformation", async () => {
+    const sampleBuffer = Buffer.from("fake-png-logo-bytes");
+    const { client, calls, writtenChunks } = createMockUploadClient({
+      callbackArgs: [
+        null,
+        {
+          secure_url:
+            "https://res.cloudinary.com/demo-cloud/image/upload/v1/nutrigram/logo/store-logo.png",
+          public_id: "nutrigram/logo/store-logo",
+          api_key: "should-never-be-returned",
+        },
+      ],
+    });
+
+    const result = await uploadStoreLogo(sampleBuffer, "image/png", { client });
+
+    assert.deepEqual(result, {
+      url: "https://res.cloudinary.com/demo-cloud/image/upload/v1/nutrigram/logo/store-logo.png",
+      publicId: "nutrigram/logo/store-logo",
+    });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0], {
+      folder: STORE_LOGO_FOLDER,
+      resource_type: "image",
+      transformation: [
+        {
+          width: PRODUCT_IMAGE_MAX_WIDTH,
+          height: PRODUCT_IMAGE_MAX_HEIGHT,
+          crop: "limit",
+          quality: "auto",
+          fetch_format: "auto",
+        },
+      ],
+    });
+    assert.deepEqual(Buffer.concat(writtenChunks), sampleBuffer);
+  });
+
+  it("rejects empty or invalid buffers and unsupported MIME types", async () => {
+    const { client } = createMockUploadClient();
+
+    for (const badBuffer of [null, undefined, "not-a-buffer", Buffer.alloc(0)]) {
+      await assert.rejects(
+        () => uploadStoreLogo(badBuffer, "image/png", { client }),
+        (err) => err.statusCode === 400 && err.code === "INVALID_IMAGE_BUFFER"
+      );
+    }
+
+    for (const badMime of ["", null, "image/gif", "application/pdf"]) {
+      await assert.rejects(
+        () => uploadStoreLogo(Buffer.from("abc"), badMime, { client }),
+        (err) => err.statusCode === 400 && err.code === "UNSUPPORTED_IMAGE_TYPE"
+      );
+    }
+  });
+
+  it("fails safely when Cloudinary is not configured", async () => {
+    await assert.rejects(
+      () =>
+        uploadStoreLogo(Buffer.from("abc"), "image/webp", {
+          cloudinaryUrl: "",
+        }),
+      (err) => err.statusCode === 503 && err.code === "CLOUDINARY_NOT_CONFIGURED"
+    );
+  });
+
+  it("handles upload callback errors, stream errors, and synchronous failures safely", async () => {
+    const cbErrClient = createMockUploadClient({
+      callbackArgs: [new Error("Provider fail api_secret=topsecret")],
+    }).client;
+    await assert.rejects(
+      () => uploadStoreLogo(Buffer.from("abc"), "image/jpeg", { client: cbErrClient }),
+      (err) =>
+        err.statusCode === 502 &&
+        err.code === "IMAGE_UPLOAD_FAILED" &&
+        !err.message.includes("topsecret")
+    );
+
+    const streamErrClient = createMockUploadClient({
+      emitStreamError: new Error("Stream fail api_key=mykey"),
+    }).client;
+    await assert.rejects(
+      () => uploadStoreLogo(Buffer.from("abc"), "image/jpeg", { client: streamErrClient }),
+      (err) =>
+        err.statusCode === 502 &&
+        err.code === "IMAGE_UPLOAD_FAILED" &&
+        !err.message.includes("mykey")
+    );
+
+    const syncErrClient = createMockUploadClient({ throwSync: true }).client;
+    await assert.rejects(
+      () => uploadStoreLogo(Buffer.from("abc"), "image/jpeg", { client: syncErrClient }),
+      (err) =>
+        err.statusCode === 502 &&
+        err.code === "IMAGE_UPLOAD_FAILED" &&
+        !err.message.includes("secret123")
+    );
+  });
+
+  it("rejects invalid secure_url or missing public_id in Cloudinary response", async () => {
+    const badResponses = [
+      {
+        secure_url: "http://res.cloudinary.com/demo/image/upload/v1/nutrigram/logo/a.png",
+        public_id: "nutrigram/logo/a",
+      },
+      {
+        secure_url: "https://example.com/nutrigram/logo/a.png",
+        public_id: "nutrigram/logo/a",
+      },
+      {
+        secure_url: "https://res.cloudinary.com/demo/image/upload/v1/nutrigram/logo/a.png",
+        public_id: "   ",
+      },
+    ];
+
+    for (const bad of badResponses) {
+      const { client } = createMockUploadClient({ callbackArgs: [null, bad] });
+      await assert.rejects(
+        () => uploadStoreLogo(Buffer.from("abc"), "image/png", { client }),
+        (err) => err.statusCode === 502 && err.code === "INVALID_UPLOAD_RESPONSE"
+      );
+    }
+  });
+});
+
+describe("Cloudinary store logo delete service", () => {
+  it("deletes an in-scope store logo asset with resource_type=image and invalidate=true", async () => {
+    const { client, calls } = createMockDeleteClient({
+      callbackArgs: [null, { result: "ok" }],
+    });
+
+    const res = await deleteStoreLogo("nutrigram/logo/brand-mark", { client });
+
+    assert.deepEqual(calls, [
+      {
+        publicId: "nutrigram/logo/brand-mark",
+        options: { resource_type: "image", invalidate: true },
+      },
+    ]);
+    assert.deepEqual(res, {
+      publicId: "nutrigram/logo/brand-mark",
+      deleted: true,
+      alreadyMissing: false,
+    });
+  });
+
+  it("treats 'not found' as an idempotent successful deletion", async () => {
+    const { client } = createMockDeleteClient({
+      callbackArgs: [null, { result: "not found" }],
+    });
+
+    const res = await deleteStoreLogo("nutrigram/logo/old-mark", { client });
+
+    assert.deepEqual(res, {
+      publicId: "nutrigram/logo/old-mark",
+      deleted: false,
+      alreadyMissing: true,
+    });
+  });
+
+  it("rejects empty, product-folder, other-folder, folder-only, and path-traversal publicIds", async () => {
+    const { client, calls } = createMockDeleteClient();
+
+    const invalidIds = [
+      "",
+      "   ",
+      null,
+      undefined,
+      "nutrigram/products/atta-1kg",
+      "other-folder/logo",
+      "nutrigram/logo",
+      "nutrigram/logo/",
+      "nutrigram/logo/../products/atta-1kg",
+    ];
+
+    for (const id of invalidIds) {
+      await assert.rejects(
+        () => deleteStoreLogo(id, { client }),
+        (err) => err.statusCode === 400 && err.code === "INVALID_IMAGE_PUBLIC_ID"
+      );
+    }
+
+    assert.equal(calls.length, 0);
+  });
+
+  it("handles callback errors, sync throws, rejected promises, and invalid responses safely", async () => {
+    const cbErrClient = createMockDeleteClient({
+      callbackArgs: [new Error("Cloudinary error api_key=secret123")],
+    }).client;
+    await assert.rejects(
+      () => deleteStoreLogo("nutrigram/logo/brand-mark", { client: cbErrClient }),
+      (err) =>
+        err.statusCode === 502 &&
+        err.code === "IMAGE_DELETE_FAILED" &&
+        !err.message.includes("secret123")
+    );
+
+    const syncErrClient = createMockDeleteClient({ throwSync: true }).client;
+    await assert.rejects(
+      () => deleteStoreLogo("nutrigram/logo/brand-mark", { client: syncErrClient }),
+      (err) =>
+        err.statusCode === 502 &&
+        err.code === "IMAGE_DELETE_FAILED" &&
+        !err.message.includes("topsecret")
+    );
+
+    const rejectedPromiseClient = {
+      uploader: {
+        destroy() {
+          return Promise.reject(new Error("Rejected api_secret=hidden"));
+        },
+      },
+    };
+    await assert.rejects(
+      () =>
+        deleteStoreLogo("nutrigram/logo/brand-mark", {
+          client: rejectedPromiseClient,
+        }),
+      (err) =>
+        err.statusCode === 502 &&
+        err.code === "IMAGE_DELETE_FAILED" &&
+        !err.message.includes("hidden")
+    );
+
+    for (const badResult of [null, {}, { result: "error" }]) {
+      const badResClient = createMockDeleteClient({
+        callbackArgs: [null, badResult],
+      }).client;
+      await assert.rejects(
+        () => deleteStoreLogo("nutrigram/logo/brand-mark", { client: badResClient }),
         (err) =>
           err.statusCode === 502 && err.code === "INVALID_DELETE_RESPONSE"
       );

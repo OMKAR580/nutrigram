@@ -8,6 +8,7 @@ import {
 } from "../utils/imageValidation.js";
 
 export const PRODUCT_IMAGE_FOLDER = "nutrigram/products";
+export const STORE_LOGO_FOLDER = "nutrigram/logo";
 export const PRODUCT_IMAGE_MAX_WIDTH = 1200;
 export const PRODUCT_IMAGE_MAX_HEIGHT = 1200;
 
@@ -44,11 +45,7 @@ function resolveCloudinaryClient(options = {}) {
   }
 }
 
-/**
- * Upload a validated in-memory image buffer to Cloudinary's nutrigram/products folder.
- * Returns only { url, publicId } matching Product.image.
- */
-export async function uploadProductImage(fileBuffer, mimeType, options = {}) {
+async function uploadImageToFolder(fileBuffer, mimeType, folder, options = {}) {
   if (!Buffer.isBuffer(fileBuffer) || fileBuffer.length === 0) {
     throw new AppError(
       400,
@@ -67,7 +64,7 @@ export async function uploadProductImage(fileBuffer, mimeType, options = {}) {
   const client = resolveCloudinaryClient(options);
 
   const uploadOptions = {
-    folder: PRODUCT_IMAGE_FOLDER,
+    folder,
     resource_type: "image",
     transformation: [
       {
@@ -151,26 +148,40 @@ export async function uploadProductImage(fileBuffer, mimeType, options = {}) {
   });
 }
 
-const PRODUCT_IMAGE_PREFIX = `${PRODUCT_IMAGE_FOLDER}/`;
+/**
+ * Upload a validated in-memory image buffer to Cloudinary's nutrigram/products folder.
+ * Returns only { url, publicId } matching Product.image.
+ */
+export async function uploadProductImage(fileBuffer, mimeType, options = {}) {
+  return uploadImageToFolder(fileBuffer, mimeType, PRODUCT_IMAGE_FOLDER, options);
+}
 
 /**
- * Delete a product image from Cloudinary's nutrigram/products/ folder.
- * Treats "not found" as an idempotent success.
+ * Upload a validated in-memory image buffer to Cloudinary's nutrigram/logo folder.
+ * Returns only { url, publicId }.
  */
-export async function deleteProductImage(publicId, options = {}) {
+export async function uploadStoreLogo(fileBuffer, mimeType, options = {}) {
+  return uploadImageToFolder(fileBuffer, mimeType, STORE_LOGO_FOLDER, options);
+}
+
+const PRODUCT_IMAGE_PREFIX = `${PRODUCT_IMAGE_FOLDER}/`;
+const STORE_LOGO_PREFIX = `${STORE_LOGO_FOLDER}/`;
+
+async function deleteImageFromFolder(
+  publicId,
+  folderPrefix,
+  invalidIdMessage,
+  options = {}
+) {
   const cleanPublicId = typeof publicId === "string" ? publicId.trim() : "";
 
   if (
     !cleanPublicId ||
-    !cleanPublicId.startsWith(PRODUCT_IMAGE_PREFIX) ||
-    cleanPublicId.length <= PRODUCT_IMAGE_PREFIX.length ||
+    !cleanPublicId.startsWith(folderPrefix) ||
+    cleanPublicId.length <= folderPrefix.length ||
     cleanPublicId.includes("..")
   ) {
-    throw new AppError(
-      400,
-      "INVALID_IMAGE_PUBLIC_ID",
-      "Invalid product image identifier."
-    );
+    throw new AppError(400, "INVALID_IMAGE_PUBLIC_ID", invalidIdMessage);
   }
 
   const client = resolveCloudinaryClient(options);
@@ -247,4 +258,30 @@ export async function deleteProductImage(publicId, options = {}) {
       fail(new AppError(502, "IMAGE_DELETE_FAILED", "Failed to delete image."));
     }
   });
+}
+
+/**
+ * Delete a product image from Cloudinary's nutrigram/products/ folder.
+ * Treats "not found" as an idempotent success.
+ */
+export async function deleteProductImage(publicId, options = {}) {
+  return deleteImageFromFolder(
+    publicId,
+    PRODUCT_IMAGE_PREFIX,
+    "Invalid product image identifier.",
+    options
+  );
+}
+
+/**
+ * Delete a store logo image from Cloudinary's nutrigram/logo/ folder.
+ * Treats "not found" as an idempotent success.
+ */
+export async function deleteStoreLogo(publicId, options = {}) {
+  return deleteImageFromFolder(
+    publicId,
+    STORE_LOGO_PREFIX,
+    "Invalid store logo identifier.",
+    options
+  );
 }
