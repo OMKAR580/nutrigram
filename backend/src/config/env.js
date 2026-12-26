@@ -3,7 +3,41 @@ import { z } from "zod";
 
 const mongoUriPattern = /^mongodb(\+srv)?:\/\/.+/;
 const hex64Pattern = /^[0-9a-fA-F]{64}$/;
-const cloudinaryUrlPattern = /^cloudinary:\/\/[^:@\s]+:[^:@\s]+@[^:@\s/]+$/;
+const cloudinaryUrlPattern = /^cloudinary:\/\/([^:@\s]+):([^:@\s]+)@([^:@\s/]+)$/;
+
+/**
+ * Parse and validate a Cloudinary URL including percent-encoded credentials,
+ * without ever exposing credentials in error messages.
+ */
+export function parseCloudinaryCredentials(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+    throw new Error("Cloudinary is not configured.");
+  }
+
+  const match = cloudinaryUrlPattern.exec(rawUrl.trim());
+  if (!match) {
+    throw new Error("Invalid Cloudinary configuration format.");
+  }
+
+  let apiKey;
+  let apiSecret;
+  try {
+    apiKey = decodeURIComponent(match[1]);
+    apiSecret = decodeURIComponent(match[2]);
+  } catch {
+    throw new Error("Invalid Cloudinary configuration format.");
+  }
+
+  if (!apiKey || !apiSecret) {
+    throw new Error("Invalid Cloudinary configuration format.");
+  }
+
+  return {
+    apiKey,
+    apiSecret,
+    cloudName: match[3],
+  };
+}
 
 const envSchema = z
   .object({
@@ -79,16 +113,17 @@ const envSchema = z
       });
     }
 
-    if (
-      data.CLOUDINARY_URL &&
-      !cloudinaryUrlPattern.test(data.CLOUDINARY_URL)
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["CLOUDINARY_URL"],
-        message:
-          "CLOUDINARY_URL must match cloudinary://<api_key>:<api_secret>@<cloud_name>",
-      });
+    if (data.CLOUDINARY_URL) {
+      try {
+        parseCloudinaryCredentials(data.CLOUDINARY_URL);
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["CLOUDINARY_URL"],
+          message:
+            "CLOUDINARY_URL must match cloudinary://<api_key>:<api_secret>@<cloud_name>",
+        });
+      }
     }
   });
 

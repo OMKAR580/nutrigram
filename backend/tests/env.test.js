@@ -104,17 +104,29 @@ describe("Environment configuration validation", () => {
     );
   });
 
-  it("rejects invalid CLOUDINARY_URL without leaking credentials", () => {
-    const badUrl = "https://secretkey:secretpass@res.cloudinary.com/cloud";
-    assert.throws(
-      () => parseEnv({ CLOUDINARY_URL: badUrl }),
-      (err) => {
-        assert.match(err.message, /CLOUDINARY_URL must match/);
-        assert.equal(err.message.includes("secretkey"), false);
-        assert.equal(err.message.includes("secretpass"), false);
-        return true;
-      }
-    );
+  it("rejects invalid CLOUDINARY_URL and malformed percent-encoding without leaking credentials", () => {
+    const badUrls = [
+      "https://secretkey:secretpass@res.cloudinary.com/cloud",
+      "cloudinary://secretkey%ZZ:secretpass@demo-cloud",
+      "cloudinary://secretkey:secretpass%E0%A4%A@demo-cloud",
+    ];
+    for (const badUrl of badUrls) {
+      assert.throws(
+        () => parseEnv({ CLOUDINARY_URL: badUrl }),
+        (err) => {
+          assert.match(err.message, /CLOUDINARY_URL must match/);
+          assert.equal(err.message.includes("secretkey"), false);
+          assert.equal(err.message.includes("secretpass"), false);
+          return true;
+        }
+      );
+    }
+  });
+
+  it("accepts valid percent-encoded credentials in CLOUDINARY_URL", () => {
+    const encodedUrl = "cloudinary://key%2B1:sec%2Fret%3D@demo-cloud";
+    const parsed = parseEnv({ CLOUDINARY_URL: encodedUrl });
+    assert.equal(parsed.cloudinaryUrl, encodedUrl);
   });
 
   it("accepts valid production configuration", () => {

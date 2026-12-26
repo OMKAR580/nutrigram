@@ -1,7 +1,5 @@
 import { v2 as cloudinary } from "cloudinary";
-import { env } from "./env.js";
-
-const CLOUDINARY_URL_REGEX = /^cloudinary:\/\/([^:@\s]+):([^:@\s]+)@([^:@\s/]+)$/;
+import { env, parseCloudinaryCredentials } from "./env.js";
 
 let cachedClient = null;
 let cachedUrl = null;
@@ -9,23 +7,7 @@ let cachedUrl = null;
 /**
  * Parse a Cloudinary connection URL into credentials without logging secrets.
  */
-export function parseCloudinaryUrl(rawUrl) {
-  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
-    throw new Error("Cloudinary is not configured.");
-  }
-
-  const trimmed = rawUrl.trim();
-  const match = CLOUDINARY_URL_REGEX.exec(trimmed);
-  if (!match) {
-    throw new Error("Invalid Cloudinary configuration format.");
-  }
-
-  return {
-    apiKey: decodeURIComponent(match[1]),
-    apiSecret: decodeURIComponent(match[2]),
-    cloudName: match[3],
-  };
-}
+export const parseCloudinaryUrl = parseCloudinaryCredentials;
 
 /**
  * Configure and return the Cloudinary v2 client.

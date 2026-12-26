@@ -18,11 +18,20 @@ describe("Cloudinary configuration & service foundation", () => {
     resetCloudinaryConfig();
   });
 
-  it("parses valid CLOUDINARY_URL into cloudName, apiKey, and apiSecret", () => {
+  it("parses valid CLOUDINARY_URL and decodes valid percent-encoded credentials", () => {
     const parsed = parseCloudinaryUrl(TEST_CLOUDINARY_URL);
     assert.deepEqual(parsed, {
       apiKey: "testkey123",
       apiSecret: "testsecret456",
+      cloudName: "demo-cloud",
+    });
+
+    const encoded = parseCloudinaryUrl(
+      "cloudinary://key%2B1:sec%2Fret%3D@demo-cloud"
+    );
+    assert.deepEqual(encoded, {
+      apiKey: "key+1",
+      apiSecret: "sec/ret=",
       cloudName: "demo-cloud",
     });
   });
@@ -74,18 +83,25 @@ describe("Cloudinary configuration & service foundation", () => {
     );
   });
 
-  it("rejects invalid CLOUDINARY_URL without leaking credentials in errors", () => {
-    const badUrl = "http://mykey123:mysecret456@bad-cloud/extra";
+  it("rejects invalid CLOUDINARY_URL and malformed percent-encoding without leaking credentials", () => {
+    const badUrls = [
+      "http://mykey123:mysecret456@bad-cloud/extra",
+      "cloudinary://mykey123%ZZ:mysecret456@demo-cloud",
+      "cloudinary://mykey123:mysecret456%E0%A4%A@demo-cloud",
+    ];
 
-    assert.throws(
-      () => getCloudinaryClient({ cloudinaryUrl: badUrl }),
-      (err) => {
-        assert.match(err.message, /Invalid Cloudinary configuration format/);
-        assert.equal(err.message.includes("mykey123"), false);
-        assert.equal(err.message.includes("mysecret456"), false);
-        assert.equal(err.message.includes(badUrl), false);
-        return true;
-      }
-    );
+    for (const badUrl of badUrls) {
+      assert.throws(
+        () => getCloudinaryClient({ cloudinaryUrl: badUrl }),
+        (err) => {
+          assert.match(err.message, /Invalid Cloudinary configuration format/);
+          assert.equal(err.message.includes("mykey123"), false);
+          assert.equal(err.message.includes("mysecret456"), false);
+          assert.equal(err.message.includes(badUrl), false);
+          return true;
+        }
+      );
+    }
   });
 });
+
