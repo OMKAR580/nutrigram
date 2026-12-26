@@ -83,21 +83,58 @@ describe("Environment configuration validation", () => {
     );
   });
 
+  it("allows empty CLOUDINARY_URL in development and test environments", () => {
+    const devEnv = parseEnv({ NODE_ENV: "development", CLOUDINARY_URL: "" });
+    const testEnv = parseEnv({ NODE_ENV: "test", CLOUDINARY_URL: "" });
+
+    assert.equal(devEnv.cloudinaryUrl, "");
+    assert.equal(testEnv.cloudinaryUrl, "");
+  });
+
+  it("fails fast in production when CLOUDINARY_URL is missing", () => {
+    assert.throws(
+      () =>
+        parseEnv({
+          NODE_ENV: "production",
+          MONGODB_URI: "mongodb+srv://user:pass@cluster.mongodb.net/nutrigram",
+          TOTP_ENCRYPTION_KEY: "a".repeat(64),
+          JWT_SECRET: "b".repeat(64),
+        }),
+      /CLOUDINARY_URL is required in production/
+    );
+  });
+
+  it("rejects invalid CLOUDINARY_URL without leaking credentials", () => {
+    const badUrl = "https://secretkey:secretpass@res.cloudinary.com/cloud";
+    assert.throws(
+      () => parseEnv({ CLOUDINARY_URL: badUrl }),
+      (err) => {
+        assert.match(err.message, /CLOUDINARY_URL must match/);
+        assert.equal(err.message.includes("secretkey"), false);
+        assert.equal(err.message.includes("secretpass"), false);
+        return true;
+      }
+    );
+  });
+
   it("accepts valid production configuration", () => {
     const testHexKey = "a".repeat(64);
     const testJwtSecret = "b".repeat(64);
+    const testCloudinaryUrl = "cloudinary://testkey123:testsecret456@demo-cloud";
     const parsed = parseEnv({
       NODE_ENV: "production",
       PORT: "4000",
       MONGODB_URI: "mongodb+srv://user:pass@cluster.mongodb.net/nutrigram",
       TOTP_ENCRYPTION_KEY: testHexKey,
       JWT_SECRET: testJwtSecret,
+      CLOUDINARY_URL: testCloudinaryUrl,
     });
     assert.equal(parsed.nodeEnv, "production");
     assert.equal(parsed.port, 4000);
     assert.ok(parsed.mongodbUri.startsWith("mongodb+srv://"));
     assert.equal(parsed.totpEncryptionKey, testHexKey);
     assert.equal(parsed.jwtSecret, testJwtSecret);
+    assert.equal(parsed.cloudinaryUrl, testCloudinaryUrl);
   });
 });
 

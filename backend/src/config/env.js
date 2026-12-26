@@ -3,6 +3,7 @@ import { z } from "zod";
 
 const mongoUriPattern = /^mongodb(\+srv)?:\/\/.+/;
 const hex64Pattern = /^[0-9a-fA-F]{64}$/;
+const cloudinaryUrlPattern = /^cloudinary:\/\/[^:@\s]+:[^:@\s]+@[^:@\s/]+$/;
 
 const envSchema = z
   .object({
@@ -67,6 +68,26 @@ const envSchema = z
         code: z.ZodIssueCode.custom,
         path: ["JWT_SECRET"],
         message: "JWT_SECRET must be at least 32 characters",
+      });
+    }
+
+    if (data.NODE_ENV === "production" && !data.CLOUDINARY_URL) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CLOUDINARY_URL"],
+        message: "CLOUDINARY_URL is required in production",
+      });
+    }
+
+    if (
+      data.CLOUDINARY_URL &&
+      !cloudinaryUrlPattern.test(data.CLOUDINARY_URL)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CLOUDINARY_URL"],
+        message:
+          "CLOUDINARY_URL must match cloudinary://<api_key>:<api_secret>@<cloud_name>",
       });
     }
   });
