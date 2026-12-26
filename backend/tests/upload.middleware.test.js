@@ -14,33 +14,124 @@ import {
 import { errorHandler } from "../src/middleware/error.middleware.js";
 import { sendSuccess } from "../src/utils/apiResponse.js";
 
-const VALID_JPEG_BUF = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
-const VALID_PNG_BUF = Buffer.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00,
-]);
-const VALID_WEBP_BUF = Buffer.concat([
-  Buffer.from("RIFF", "ascii"),
-  Buffer.from([0x24, 0x00, 0x00, 0x00]),
-  Buffer.from("WEBP", "ascii"),
-  Buffer.from("VP8 ", "ascii"),
+// Structurally valid synthetic JPEG: SOI (FF D8) + APP0 segment (FF E0, len 16) + EOI (FF D9)
+const VALID_JPEG_BUF = Buffer.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+  0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
 ]);
 
-describe("Image magic-byte & buffer validation", () => {
-  it("detects valid JPEG, PNG, and WebP signatures", () => {
+// Structurally valid synthetic PNG: 8-byte signature + 13-byte IHDR chunk (1x1 RGBA) + 4-byte CRC
+const VALID_PNG_BUF = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0x00, 0x00, 0x00, 0x0d,
+  0x49, 0x48, 0x44, 0x52, // IHDR
+  0x00, 0x00, 0x00, 0x01, // width = 1
+  0x00, 0x00, 0x00, 0x01, // height = 1
+  0x08, 0x06, 0x00, 0x00, 0x00, // 8-bit RGBA, standard compression/filter/interlace
+  0x1f, 0x15, 0xc4, 0x89, // CRC
+]);
+
+// Structurally valid synthetic WebP: RIFF (size=16) + WEBP + VP8  chunk (size=4) + 4 bytes payload
+const VALID_WEBP_BUF = (() => {
+  const buf = Buffer.alloc(24);
+  buf.write("RIFF", 0, "ascii");
+  buf.writeUInt32LE(16, 4);
+  buf.write("WEBP", 8, "ascii");
+  buf.write("VP8 ", 12, "ascii");
+  buf.writeUInt32LE(4, 16);
+  buf.writeUInt32LE(0x12345678, 20);
+  return buf;
+})();
+
+describe("Image magic-byte & structural validation", () => {
+  it("detects structurally valid JPEG, PNG, and WebP buffers", () => {
     assert.equal(detectImageFormat(VALID_JPEG_BUF), "image/jpeg");
     assert.equal(detectImageFormat(VALID_PNG_BUF), "image/png");
     assert.equal(detectImageFormat(VALID_WEBP_BUF), "image/webp");
   });
 
-  it("rejects empty, truncated, or unrecognized buffers", () => {
-    assert.equal(detectImageFormat(Buffer.alloc(0)), null);
-    assert.equal(detectImageFormat(Buffer.from([0xff, 0xd8])), null);
-    assert.equal(detectImageFormat(VALID_PNG_BUF.subarray(0, 7)), null);
-    assert.equal(detectImageFormat(VALID_WEBP_BUF.subarray(0, 11)), null);
+  it("rejects JPEG containing only 3 signature bytes or truncated JPEG header", () => {
+    // Only FF D8 FF
+    assert.equal(detectImageFormat(Buffer.from([0xff, 0xd8, 0xff])), null);
+    // Marker with missing length byte
     assert.equal(
-      detectImageFormat(Buffer.from("RIFF\x00\x00\x00\x00WAVE", "ascii")),
+      detectImageFormat(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00])),
       null
     );
+    // Marker declaring length 16 but truncated at 10 bytes
+    assert.equal(
+      detectImageFormat(
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+      ),
+      null
+    );
+
+    assert.throws(
+      () =>
+        validateImageFile({
+          mimetype: "image/jpeg",
+          buffer: Buffer.from([0xff, 0xd8, 0xff]),
+        }),
+      (err) => err.statusCode === 400 && err.code === "INVALID_IMAGE_SIGNATURE"
+    );
+  });
+
+  it("rejects PNG containing only its 8-byte signature or truncated/invalid IHDR", () => {
+    // 8-byte signature only
+    assert.equal(detectImageFormat(VALID_PNG_BUF.subarray(0, 8)), null);
+    // Truncated IHDR (25 bytes instead of 33)
+    assert.equal(detectImageFormat(VALID_PNG_BUF.subarray(0, 25)), null);
+    // Invalid chunk type (not IHDR)
+    const badChunk = Buffer.from(VALID_PNG_BUF);
+    badChunk.write("IDAT", 12, "ascii");
+    assert.equal(detectImageFormat(badChunk), null);
+    // Zero width in IHDR
+    const zeroWidth = Buffer.from(VALID_PNG_BUF);
+    zeroWidth.writeUInt32BE(0, 16);
+    assert.equal(detectImageFormat(zeroWidth), null);
+
+    assert.throws(
+      () =>
+        validateImageFile({
+          mimetype: "image/png",
+          buffer: VALID_PNG_BUF.subarray(0, 8),
+        }),
+      (err) => err.statusCode === 400 && err.code === "INVALID_IMAGE_SIGNATURE"
+    );
+  });
+
+  it("rejects WebP containing only RIFF/WEBP, invalid RIFF size, or truncated chunk", () => {
+    // Only 12-byte RIFF....WEBP
+    assert.equal(detectImageFormat(VALID_WEBP_BUF.subarray(0, 12)), null);
+
+    // Invalid RIFF size
+    const badRiffSize = Buffer.from(VALID_WEBP_BUF);
+    badRiffSize.writeUInt32LE(999, 4);
+    assert.equal(detectImageFormat(badRiffSize), null);
+
+    // Truncated WebP chunk (chunkSize claims 100 bytes but buffer only has 4)
+    const truncatedChunk = Buffer.from(VALID_WEBP_BUF);
+    truncatedChunk.writeUInt32LE(100, 16);
+    assert.equal(detectImageFormat(truncatedChunk), null);
+
+    // Non-WEBP RIFF container (WAVE)
+    assert.equal(
+      detectImageFormat(Buffer.from("RIFF\x10\x00\x00\x00WAVEfmt \x04\x00\x00\x00\x00\x00\x00\x00", "ascii")),
+      null
+    );
+
+    assert.throws(
+      () =>
+        validateImageFile({
+          mimetype: "image/webp",
+          buffer: VALID_WEBP_BUF.subarray(0, 12),
+        }),
+      (err) => err.statusCode === 400 && err.code === "INVALID_IMAGE_SIGNATURE"
+    );
+  });
+
+  it("rejects empty buffers and MIME/signature mismatches", () => {
+    assert.equal(detectImageFormat(Buffer.alloc(0)), null);
     assert.equal(
       detectImageFormat(Buffer.from("MZ\x90\x00executable", "ascii")),
       null
@@ -50,30 +141,10 @@ describe("Image magic-byte & buffer validation", () => {
       () => validateImageFile({ mimetype: "image/jpeg", buffer: Buffer.alloc(0) }),
       (err) => err.statusCode === 400 && err.code === "INVALID_IMAGE_BUFFER"
     );
-  });
 
-  it("rejects MIME/signature mismatches and invalid signatures", () => {
     assert.throws(
       () => validateImageFile({ mimetype: "image/jpeg", buffer: VALID_PNG_BUF }),
       (err) => err.statusCode === 400 && err.code === "IMAGE_MIME_MISMATCH"
-    );
-
-    assert.throws(
-      () =>
-        validateImageFile({
-          mimetype: "image/png",
-          buffer: Buffer.from("not-a-png"),
-        }),
-      (err) => err.statusCode === 400 && err.code === "INVALID_IMAGE_SIGNATURE"
-    );
-
-    assert.throws(
-      () =>
-        validateImageFile({
-          mimetype: "image/webp",
-          buffer: Buffer.from("RIFF\x00\x00\x00\x00WAVE", "ascii"),
-        }),
-      (err) => err.statusCode === 400 && err.code === "INVALID_IMAGE_SIGNATURE"
     );
   });
 });
@@ -118,7 +189,7 @@ describe("Image upload Multer middleware", () => {
     };
   }
 
-  it("accepts valid JPEG, PNG, and WebP uploads in memory without writing to disk", async () => {
+  it("accepts structurally valid JPEG, PNG, and WebP uploads in memory", async () => {
     const { port, getNextReachedCount } = setupUploadApp();
 
     const cases = [
@@ -174,7 +245,6 @@ describe("Image upload Multer middleware", () => {
   it("rejects multiple files and unsupported MIME types without calling next handler", async () => {
     const { port, getNextReachedCount } = setupUploadApp();
 
-    // Multiple files
     const multiForm = new FormData();
     multiForm.append(
       "image",
@@ -191,11 +261,9 @@ describe("Image upload Multer middleware", () => {
       method: "POST",
       body: multiForm,
     });
-    const multiBody = await multiRes.json();
     assert.equal(multiRes.status, 400);
-    assert.equal(multiBody.error.code, "TOO_MANY_FILES");
+    assert.equal((await multiRes.json()).error.code, "TOO_MANY_FILES");
 
-    // Unsupported MIME type even with .jpg filename
     const pdfForm = new FormData();
     pdfForm.append(
       "image",
@@ -207,22 +275,20 @@ describe("Image upload Multer middleware", () => {
       method: "POST",
       body: pdfForm,
     });
-    const pdfBody = await pdfRes.json();
     assert.equal(pdfRes.status, 400);
-    assert.equal(pdfBody.error.code, "UNSUPPORTED_IMAGE_TYPE");
+    assert.equal((await pdfRes.json()).error.code, "UNSUPPORTED_IMAGE_TYPE");
 
     assert.equal(getNextReachedCount(), 0);
   });
 
-  it("rejects spoofed .jpg file with invalid magic bytes and handles missing files", async () => {
+  it("rejects minimal-signature-only spoofed uploads and handles missing files", async () => {
     const { port, getNextReachedCount } = setupUploadApp();
 
-    // Program renamed to .jpg with browser-declared image/jpeg
     const spoofForm = new FormData();
     spoofForm.append(
       "image",
-      new Blob([Buffer.from("MZ-not-a-jpeg-file")], { type: "image/jpeg" }),
-      "malware.jpg"
+      new Blob([Buffer.from([0xff, 0xd8, 0xff])], { type: "image/jpeg" }),
+      "minimal.jpg"
     );
 
     const spoofRes = await fetch(`http://127.0.0.1:${port}/upload`, {
@@ -234,24 +300,19 @@ describe("Image upload Multer middleware", () => {
     assert.equal(spoofBody.error.code, "INVALID_IMAGE_SIGNATURE");
     assert.equal(spoofBody.error.message, BAD_IMAGE_MESSAGE);
 
-    // Missing required image
-    const emptyForm = new FormData();
     const missingRes = await fetch(`http://127.0.0.1:${port}/upload`, {
       method: "POST",
-      body: emptyForm,
+      body: new FormData(),
     });
-    const missingBody = await missingRes.json();
     assert.equal(missingRes.status, 400);
-    assert.equal(missingBody.error.code, "IMAGE_REQUIRED");
+    assert.equal((await missingRes.json()).error.code, "IMAGE_REQUIRED");
     assert.equal(getNextReachedCount(), 0);
 
-    // Optional upload allows missing image
     const optRes = await fetch(`http://127.0.0.1:${port}/upload-optional`, {
       method: "POST",
       body: new FormData(),
     });
-    const optBody = await optRes.json();
     assert.equal(optRes.status, 200);
-    assert.equal(optBody.data.hasFile, false);
+    assert.equal((await optRes.json()).data.hasFile, false);
   });
 });
