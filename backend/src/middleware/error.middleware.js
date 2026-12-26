@@ -39,7 +39,7 @@ export function errorHandler(err, _req, res, _next) {
     return sendError(res, {
       statusCode: 413,
       code: "PAYLOAD_TOO_LARGE",
-      message: "Request payload exceeds the 1 MB limit.",
+      message: "Request payload exceeds the 20 KB limit.",
     });
   }
 
