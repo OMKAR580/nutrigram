@@ -1,5 +1,10 @@
 import mongoose from "mongoose";
 import { Product, calculateFinalPrice } from "../models/Product.js";
+import {
+  PRODUCT_IMAGE_FOLDER,
+  uploadProductImage,
+  deleteProductImage,
+} from "./cloudinary.service.js";
 import { AppError } from "../utils/appError.js";
 
 export const MAX_PUBLIC_PRODUCTS = 500;
@@ -200,4 +205,90 @@ export async function deleteAdminProduct(
   }
 
   return { deleted: true, id: String(doc._id) };
+}
+
+const PRODUCT_IMAGE_PREFIX = `${PRODUCT_IMAGE_FOLDER}/`;
+
+function isProductFolderPublicId(publicId) {
+  return (
+    typeof publicId === "string" &&
+    publicId.startsWith(PRODUCT_IMAGE_PREFIX) &&
+    publicId.length > PRODUCT_IMAGE_PREFIX.length &&
+    !publicId.includes("..")
+  );
+}
+
+async function safeBestEffortDelete(deleteImageFn, publicId) {
+  if (!isProductFolderPublicId(publicId)) {
+    return;
+  }
+  try {
+    await deleteImageFn(publicId);
+  } catch {
+    // Best-effort cleanup must never mask primary results or leak provider errors
+  }
+}
+
+/**
+ * Upload or replace a product's image in Cloudinary and persist { url, publicId }.
+ * Compensates on DB failure by deleting the newly uploaded asset, and cleans up
+ * any previous in-scope product image only after the DB update succeeds.
+ */
+export async function replaceAdminProductImage(
+  productId,
+  { buffer, mimeType },
+  {
+    productModel = Product,
+    uploadImage = uploadProductImage,
+    deleteImage = deleteProductImage,
+  } = {}
+) {
+  assertValidObjectId(productId);
+
+  let existingProduct;
+  try {
+    existingProduct = await productModel.findById(productId);
+  } catch {
+    throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+  }
+
+  if (!existingProduct) {
+    throw new AppError(404, "PRODUCT_NOT_FOUND", "Product not found");
+  }
+
+  const previousPublicId = existingProduct.image?.publicId || null;
+  const uploadedImage = await uploadImage(buffer, mimeType);
+
+  let updatedProduct;
+  try {
+    updatedProduct = await productModel.findByIdAndUpdate(
+      productId,
+      {
+        $set: {
+          image: {
+            url: uploadedImage.url,
+            publicId: uploadedImage.publicId,
+          },
+        },
+      },
+      { new: true, runValidators: true }
+    );
+  } catch (err) {
+    await safeBestEffortDelete(deleteImage, uploadedImage.publicId);
+    if (err?.name === "ValidationError") {
+      throw new AppError(400, "VALIDATION_ERROR", "Invalid product image data");
+    }
+    throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+  }
+
+  if (!updatedProduct) {
+    await safeBestEffortDelete(deleteImage, uploadedImage.publicId);
+    throw new AppError(404, "PRODUCT_NOT_FOUND", "Product not found");
+  }
+
+  if (previousPublicId && previousPublicId !== uploadedImage.publicId) {
+    await safeBestEffortDelete(deleteImage, previousPublicId);
+  }
+
+  return serializeProduct(updatedProduct);
 }

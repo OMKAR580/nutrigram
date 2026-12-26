@@ -7,6 +7,7 @@ import {
   updateProductSchema,
 } from "../controllers/product.controller.js";
 import { requireAuth, requireAdmin } from "../middleware/auth.middleware.js";
+import { uploadSingleImage } from "../middleware/upload.middleware.js";
 import { validateRequest } from "../middleware/validate.middleware.js";
 
 /**
@@ -16,6 +17,7 @@ export function createProductRoutes({
   productController = createProductController(),
   requireAuthMiddleware = requireAuth,
   requireAdminMiddleware = requireAdmin,
+  uploadImageMiddleware = uploadSingleImage,
 } = {}) {
   const router = Router();
 
@@ -62,6 +64,15 @@ export function createProductRoutes({
     requireAdminMiddleware,
     validateRequest(getProductByIdSchema),
     productController.remove
+  );
+
+  router.post(
+    "/admin/products/:id/image",
+    requireAuthMiddleware,
+    requireAdminMiddleware,
+    validateRequest(getProductByIdSchema),
+    uploadImageMiddleware,
+    productController.uploadImage
   );
 
   return router;

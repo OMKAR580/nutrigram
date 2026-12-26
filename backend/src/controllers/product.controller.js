@@ -6,6 +6,7 @@ import {
   createAdminProduct,
   updateAdminProduct,
   deleteAdminProduct,
+  replaceAdminProductImage,
 } from "../services/product.service.js";
 import { sendSuccess } from "../utils/apiResponse.js";
 
@@ -100,6 +101,7 @@ export function createProductController({
   createProduct = createAdminProduct,
   updateProduct = updateAdminProduct,
   deleteProduct = deleteAdminProduct,
+  uploadProductImageHandler = replaceAdminProductImage,
 } = {}) {
   return {
     async list(req, res, next) {
@@ -151,6 +153,18 @@ export function createProductController({
       try {
         const result = await deleteProduct(req.params.id);
         return sendSuccess(res, result, 200);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async uploadImage(req, res, next) {
+      try {
+        const product = await uploadProductImageHandler(req.params.id, {
+          buffer: req.file.buffer,
+          mimeType: req.validatedImage?.mimeType || req.file.mimetype,
+        });
+        return sendSuccess(res, product, 200);
       } catch (err) {
         return next(err);
       }
