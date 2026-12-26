@@ -28,16 +28,24 @@ describe("Product Mongoose model", () => {
     assert.equal(product.image, undefined);
   });
 
-  it("rejects missing required fields (name, description, price, stock)", async () => {
+  it("rejects missing required fields (name, price, stock) and allows omitted description", async () => {
     const empty = new Product({});
     await assert.rejects(() => empty.validate(), (err) => {
       assert.equal(err.name, "ValidationError");
       assert.ok(err.errors.name);
-      assert.ok(err.errors.description);
+      assert.equal(err.errors.description, undefined);
       assert.ok(err.errors.price);
       assert.ok(err.errors.stock);
       return true;
     });
+
+    const withoutDescription = new Product({
+      name: "Flax Seeds",
+      price: 150,
+      stock: 10,
+    });
+    await withoutDescription.validate();
+    assert.equal(withoutDescription.description, undefined);
   });
 
   it("enforces name (2–120) and description (<= 1000) length boundaries", async () => {
