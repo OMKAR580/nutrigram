@@ -3,6 +3,7 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import healthRoutes from "./routes/health.routes.js";
 import authRoutes from "./routes/auth.routes.js";
+import productRoutes from "./routes/product.routes.js";
 import { ensureDatabase } from "./middleware/db.middleware.js";
 import { requireRequestedWithHeader } from "./middleware/csrf.middleware.js";
 import { generalRateLimiter } from "./middleware/rateLimit.middleware.js";
@@ -16,6 +17,7 @@ export function createApp({
   databaseMiddleware = ensureDatabase,
   healthRouter = healthRoutes,
   authRouter = authRoutes,
+  productRouter = productRoutes,
 } = {}) {
   const app = express();
 
@@ -32,7 +34,8 @@ export function createApp({
     requireRequestedWithHeader,
     databaseMiddleware,
     healthRouter,
-    authRouter
+    authRouter,
+    productRouter
   );
 
   app.use(notFoundHandler);
