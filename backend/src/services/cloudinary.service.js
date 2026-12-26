@@ -26,6 +26,24 @@ export function getCloudinaryClient(options = {}) {
   return configureCloudinary(options);
 }
 
+function resolveCloudinaryClient(options = {}) {
+  try {
+    return (
+      options.client ||
+      getCloudinaryClient({
+        cloudinaryUrl: options.cloudinaryUrl,
+        sdk: options.sdk,
+      })
+    );
+  } catch {
+    throw new AppError(
+      503,
+      "CLOUDINARY_NOT_CONFIGURED",
+      "Image storage is not configured."
+    );
+  }
+}
+
 /**
  * Upload a validated in-memory image buffer to Cloudinary's nutrigram/products folder.
  * Returns only { url, publicId } matching Product.image.
@@ -46,21 +64,7 @@ export async function uploadProductImage(fileBuffer, mimeType, options = {}) {
     throw new AppError(400, "UNSUPPORTED_IMAGE_TYPE", BAD_IMAGE_MESSAGE);
   }
 
-  let client;
-  try {
-    client =
-      options.client ||
-      getCloudinaryClient({
-        cloudinaryUrl: options.cloudinaryUrl,
-        sdk: options.sdk,
-      });
-  } catch {
-    throw new AppError(
-      503,
-      "CLOUDINARY_NOT_CONFIGURED",
-      "Image storage is not configured."
-    );
-  }
+  const client = resolveCloudinaryClient(options);
 
   const uploadOptions = {
     folder: PRODUCT_IMAGE_FOLDER,
@@ -143,6 +147,104 @@ export async function uploadProductImage(fileBuffer, mimeType, options = {}) {
       stream.end(fileBuffer);
     } catch {
       fail(new AppError(502, "IMAGE_UPLOAD_FAILED", "Failed to upload image."));
+    }
+  });
+}
+
+const PRODUCT_IMAGE_PREFIX = `${PRODUCT_IMAGE_FOLDER}/`;
+
+/**
+ * Delete a product image from Cloudinary's nutrigram/products/ folder.
+ * Treats "not found" as an idempotent success.
+ */
+export async function deleteProductImage(publicId, options = {}) {
+  const cleanPublicId = typeof publicId === "string" ? publicId.trim() : "";
+
+  if (
+    !cleanPublicId ||
+    !cleanPublicId.startsWith(PRODUCT_IMAGE_PREFIX) ||
+    cleanPublicId.length <= PRODUCT_IMAGE_PREFIX.length ||
+    cleanPublicId.includes("..")
+  ) {
+    throw new AppError(
+      400,
+      "INVALID_IMAGE_PUBLIC_ID",
+      "Invalid product image identifier."
+    );
+  }
+
+  const client = resolveCloudinaryClient(options);
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (appError) => {
+      if (!settled) {
+        settled = true;
+        reject(appError);
+      }
+    };
+
+    try {
+      const maybePromise = client.uploader.destroy(
+        cleanPublicId,
+        {
+          resource_type: "image",
+          invalidate: true,
+        },
+        (err, result) => {
+          if (err) {
+            return fail(
+              new AppError(
+                502,
+                "IMAGE_DELETE_FAILED",
+                "Failed to delete image."
+              )
+            );
+          }
+
+          if (result?.result === "ok") {
+            if (!settled) {
+              settled = true;
+              resolve({
+                publicId: cleanPublicId,
+                deleted: true,
+                alreadyMissing: false,
+              });
+            }
+            return undefined;
+          }
+
+          if (result?.result === "not found") {
+            if (!settled) {
+              settled = true;
+              resolve({
+                publicId: cleanPublicId,
+                deleted: false,
+                alreadyMissing: true,
+              });
+            }
+            return undefined;
+          }
+
+          return fail(
+            new AppError(
+              502,
+              "INVALID_DELETE_RESPONSE",
+              "Invalid response from image storage."
+            )
+          );
+        }
+      );
+
+      if (maybePromise && typeof maybePromise.catch === "function") {
+        maybePromise.catch(() => {
+          fail(
+            new AppError(502, "IMAGE_DELETE_FAILED", "Failed to delete image.")
+          );
+        });
+      }
+    } catch {
+      fail(new AppError(502, "IMAGE_DELETE_FAILED", "Failed to delete image."));
     }
   });
 }

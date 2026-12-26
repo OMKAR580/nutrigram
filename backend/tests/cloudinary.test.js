@@ -14,6 +14,7 @@ import {
   getCloudinaryClient,
   isCloudinaryConfigured,
   uploadProductImage,
+  deleteProductImage,
 } from "../src/services/cloudinary.service.js";
 
 const TEST_CLOUDINARY_URL = "cloudinary://testkey123:testsecret456@demo-cloud";
@@ -262,6 +263,139 @@ describe("Cloudinary product image upload service", () => {
       () => uploadProductImage(sampleBuffer, "image/jpeg", { cloudinaryUrl: "" }),
       (err) => err.statusCode === 503 && err.code === "CLOUDINARY_NOT_CONFIGURED"
     );
+  });
+});
+
+describe("Cloudinary product image delete service", () => {
+  function createMockDeleteClient({ callbackArgs = null, throwSync = false } = {}) {
+    const calls = [];
+    const client = {
+      uploader: {
+        destroy(publicId, options, cb) {
+          calls.push({ publicId, options });
+          if (throwSync) {
+            throw new Error("Destroy failed with api_secret=topsecret");
+          }
+          cb(...callbackArgs);
+        },
+      },
+    };
+    return { client, calls };
+  }
+
+  it("deletes a product image in nutrigram/products/ with resource_type=image and invalidate=true", async () => {
+    const { client, calls } = createMockDeleteClient({
+      callbackArgs: [null, { result: "ok" }],
+    });
+
+    const res = await deleteProductImage("  nutrigram/products/atta-1kg  ", {
+      client,
+    });
+
+    assert.deepEqual(res, {
+      publicId: "nutrigram/products/atta-1kg",
+      deleted: true,
+      alreadyMissing: false,
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].publicId, "nutrigram/products/atta-1kg");
+    assert.deepEqual(calls[0].options, {
+      resource_type: "image",
+      invalidate: true,
+    });
+  });
+
+  it("treats 'not found' as an idempotent deletion success", async () => {
+    const { client } = createMockDeleteClient({
+      callbackArgs: [null, { result: "not found" }],
+    });
+
+    const res = await deleteProductImage("nutrigram/products/missing-id", {
+      client,
+    });
+
+    assert.deepEqual(res, {
+      publicId: "nutrigram/products/missing-id",
+      deleted: false,
+      alreadyMissing: true,
+    });
+  });
+
+  it("rejects empty, non-string, and out-of-scope publicId values with 400", async () => {
+    const { client, calls } = createMockDeleteClient();
+
+    const invalidIds = [
+      "",
+      "   ",
+      null,
+      undefined,
+      12345,
+      "nutrigram/logo/store-logo",
+      "nutrigram/products/",
+      "nutrigram/products/../logo/store-logo",
+      "other-folder/image",
+    ];
+
+    for (const id of invalidIds) {
+      await assert.rejects(
+        () => deleteProductImage(id, { client }),
+        (err) => err.statusCode === 400 && err.code === "INVALID_IMAGE_PUBLIC_ID"
+      );
+    }
+
+    assert.equal(calls.length, 0);
+  });
+
+  it("fails safely when Cloudinary is not configured", async () => {
+    await assert.rejects(
+      () =>
+        deleteProductImage("nutrigram/products/atta-1kg", {
+          cloudinaryUrl: "",
+        }),
+      (err) => err.statusCode === 503 && err.code === "CLOUDINARY_NOT_CONFIGURED"
+    );
+  });
+
+  it("handles callback errors, sync throws, and unexpected responses without leaking secrets", async () => {
+    const cbErrClient = createMockDeleteClient({
+      callbackArgs: [new Error("Cloudinary error api_key=secret123")],
+    }).client;
+    await assert.rejects(
+      () =>
+        deleteProductImage("nutrigram/products/atta-1kg", {
+          client: cbErrClient,
+        }),
+      (err) =>
+        err.statusCode === 502 &&
+        err.code === "IMAGE_DELETE_FAILED" &&
+        !err.message.includes("secret123")
+    );
+
+    const syncErrClient = createMockDeleteClient({ throwSync: true }).client;
+    await assert.rejects(
+      () =>
+        deleteProductImage("nutrigram/products/atta-1kg", {
+          client: syncErrClient,
+        }),
+      (err) =>
+        err.statusCode === 502 &&
+        err.code === "IMAGE_DELETE_FAILED" &&
+        !err.message.includes("topsecret")
+    );
+
+    for (const badResult of [null, {}, { result: "error" }]) {
+      const badResClient = createMockDeleteClient({
+        callbackArgs: [null, badResult],
+      }).client;
+      await assert.rejects(
+        () =>
+          deleteProductImage("nutrigram/products/atta-1kg", {
+            client: badResClient,
+          }),
+        (err) =>
+          err.statusCode === 502 && err.code === "INVALID_DELETE_RESPONSE"
+      );
+    }
   });
 });
 
