@@ -1,13 +1,17 @@
 import mongoose from "mongoose";
 import {
   Order,
+  ORDER_STATUSES,
   MAX_ORDER_ITEMS,
   MAX_ITEM_QUANTITY,
   isValidDeliveryPhone,
 } from "../models/Order.js";
 import { Product, calculateFinalPrice } from "../models/Product.js";
+import { env } from "../config/env.js";
 import { AppError } from "../utils/appError.js";
 
+export const MAX_CUSTOMER_ORDERS = 50;
+export const MAX_ADMIN_ORDERS = 200;
 const OBJECT_ID_HEX_REGEX = /^[a-fA-F0-9]{24}$/;
 const MAX_ORDER_NUMBER_ATTEMPTS = 5;
 
@@ -359,3 +363,270 @@ export async function createOrder(
   return serializeOrder(createdOrder);
 }
 
+
+function assertValidOrderId(orderId) {
+  const cleanId =
+    orderId !== undefined && orderId !== null ? String(orderId).trim() : "";
+  if (!isValidObjectId(cleanId)) {
+    throw new AppError(404, "ORDER_NOT_FOUND", "Order not found");
+  }
+  return cleanId;
+}
+
+/**
+ * Build the plain-text WhatsApp order summary per Section 10.3.
+ */
+export function buildWhatsAppOrderMessage(order) {
+  const lines = [];
+  lines.push(`*Order ${order.orderNumber}*`);
+  lines.push("");
+
+  const items = Array.isArray(order.items) ? order.items : [];
+  items.forEach((item, index) => {
+    const lineAmount = item.price * item.quantity;
+    lines.push(
+      `${index + 1}. ${item.name} (${item.packSize}) x ${item.quantity} - \u20B9${lineAmount}`
+    );
+  });
+
+  lines.push("");
+  lines.push(`*Total: \u20B9${order.total}*`);
+  lines.push("");
+
+  const delivery = order.deliveryDetails || {};
+  lines.push(`Name: ${delivery.name || ""}`);
+  lines.push(`Phone: ${delivery.phone || ""}`);
+  lines.push(`Address: ${delivery.address || ""}`);
+  if (delivery.note) {
+    lines.push(`Note: ${delivery.note}`);
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Build the https://wa.me/<digits>?text=... link for an order, or null if not configured.
+ */
+export function buildWhatsAppOrderLink(
+  order,
+  ownerWhatsappNumber = env.ownerWhatsappNumber
+) {
+  const cleanNumber =
+    typeof ownerWhatsappNumber === "string"
+      ? ownerWhatsappNumber.replace(/\D/g, "")
+      : "";
+  if (!cleanNumber) {
+    return null;
+  }
+
+  const message = buildWhatsAppOrderMessage(order);
+  return `https://wa.me/${cleanNumber}?text=${encodeURIComponent(message)}`;
+}
+
+/**
+ * Create an order for an authenticated customer and attach its WhatsApp handoff link.
+ */
+export async function createCustomerOrder(
+  input,
+  { ownerWhatsappNumber = env.ownerWhatsappNumber, ...createOptions } = {}
+) {
+  const order = await createOrder(input, createOptions);
+  return {
+    ...order,
+    whatsappLink: buildWhatsAppOrderLink(order, ownerWhatsappNumber),
+  };
+}
+
+/**
+ * List the authenticated customer's latest 50 orders, newest first,
+ * each with its WhatsApp link.
+ */
+export async function listCustomerOrders(
+  customerId,
+  { orderModel = Order, ownerWhatsappNumber = env.ownerWhatsappNumber } = {}
+) {
+  const cleanCustomerId =
+    customerId !== undefined && customerId !== null
+      ? String(customerId).trim()
+      : "";
+  if (!isValidObjectId(cleanCustomerId)) {
+    throw new AppError(401, "UNAUTHORIZED", "Please log in");
+  }
+
+  let docs;
+  try {
+    docs = await orderModel
+      .find({ customer: cleanCustomerId })
+      .sort({ createdAt: -1 })
+      .limit(MAX_CUSTOMER_ORDERS);
+  } catch {
+    throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+  }
+
+  return docs.map((doc) => {
+    const serialized = serializeOrder(doc);
+    return {
+      ...serialized,
+      whatsappLink: buildWhatsAppOrderLink(serialized, ownerWhatsappNumber),
+    };
+  });
+}
+
+/**
+ * List the latest 200 orders for admin review, newest first, with optional status filter.
+ */
+export async function listAdminOrders(
+  { status } = {},
+  { orderModel = Order } = {}
+) {
+  const filter = {};
+  if (status !== undefined) {
+    if (typeof status !== "string" || !ORDER_STATUSES.includes(status)) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        "Invalid order status filter"
+      );
+    }
+    filter.status = status;
+  }
+
+  let docs;
+  try {
+    docs = await orderModel
+      .find(filter)
+      .sort({ createdAt: -1 })
+      .limit(MAX_ADMIN_ORDERS);
+  } catch {
+    throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+  }
+
+  return docs.map(serializeOrder);
+}
+
+/**
+ * Update an order's status as admin.
+ * Cancelled orders are final (cannot be modified).
+ * Transitioning to cancelled uses a MongoDB transaction to atomically update
+ * the order status and return item quantities to product stock once only,
+ * quietly ignoring products that were deleted meanwhile.
+ */
+export async function updateAdminOrderStatus(
+  orderId,
+  nextStatus,
+  { orderModel = Order, productModel = Product, startSessionFn } = {}
+) {
+  const cleanOrderId = assertValidOrderId(orderId);
+
+  if (typeof nextStatus !== "string" || !ORDER_STATUSES.includes(nextStatus)) {
+    throw new AppError(
+      400,
+      "VALIDATION_ERROR",
+      "Order status must be pending, confirmed, delivered, or cancelled"
+    );
+  }
+
+  if (nextStatus !== "cancelled") {
+    let updatedOrder;
+    try {
+      updatedOrder = await orderModel.findOneAndUpdate(
+        { _id: cleanOrderId, status: { $ne: "cancelled" } },
+        { $set: { status: nextStatus } },
+        { new: true, runValidators: true }
+      );
+    } catch (err) {
+      if (err?.name === "ValidationError") {
+        throw new AppError(400, "VALIDATION_ERROR", "Invalid order status");
+      }
+      throw new AppError(
+        503,
+        "DATABASE_UNAVAILABLE",
+        "Database is unavailable"
+      );
+    }
+
+    if (!updatedOrder) {
+      let existingOrder;
+      try {
+        existingOrder = await orderModel.findById(cleanOrderId);
+      } catch {
+        throw new AppError(
+          503,
+          "DATABASE_UNAVAILABLE",
+          "Database is unavailable"
+        );
+      }
+
+      if (!existingOrder) {
+        throw new AppError(404, "ORDER_NOT_FOUND", "Order not found");
+      }
+
+      throw new AppError(
+        409,
+        "ORDER_ALREADY_CANCELLED",
+        "Cancelled orders cannot be updated"
+      );
+    }
+
+    return serializeOrder(updatedOrder);
+  }
+
+  const createSession =
+    startSessionFn ||
+    (() =>
+      typeof orderModel?.db?.startSession === "function"
+        ? orderModel.db.startSession()
+        : mongoose.startSession());
+
+  let session;
+  let cancelledOrder = null;
+
+  try {
+    session = await createSession();
+    await session.withTransaction(async () => {
+      const updatedOrder = await orderModel.findOneAndUpdate(
+        { _id: cleanOrderId, status: { $ne: "cancelled" } },
+        { $set: { status: "cancelled" } },
+        { new: true, runValidators: true, session }
+      );
+
+      if (!updatedOrder) {
+        const existingOrder = await orderModel.findById(cleanOrderId, null, {
+          session,
+        });
+        if (!existingOrder) {
+          throw new AppError(404, "ORDER_NOT_FOUND", "Order not found");
+        }
+        throw new AppError(
+          409,
+          "ORDER_ALREADY_CANCELLED",
+          "Cancelled orders cannot be updated"
+        );
+      }
+
+      for (const item of updatedOrder.items || []) {
+        await productModel.findByIdAndUpdate(
+          item.product,
+          { $inc: { stock: item.quantity } },
+          { new: true, session }
+        );
+      }
+
+      cancelledOrder = updatedOrder;
+    });
+  } catch (err) {
+    if (err instanceof AppError) {
+      throw err;
+    }
+    if (err?.name === "ValidationError") {
+      throw new AppError(400, "VALIDATION_ERROR", "Invalid order status");
+    }
+    throw new AppError(503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
+  }
+
+  return serializeOrder(cancelledOrder);
+}
