@@ -359,13 +359,13 @@ function createTestServer({
   const requireAuthMiddleware = createRequireAuth({
     userModel: authLookupModel,
     verifyToken: (token) =>
-      verifyAuthToken(token, { jwtSecret: TEST_JWT_SECRET }),
+      verifyAuthToken(token, { secret: TEST_JWT_SECRET }),
   });
 
   const optionalAuthMiddleware = createOptionalAuth({
     userModel: authLookupModel,
     verifyToken: (token) =>
-      verifyAuthToken(token, { jwtSecret: TEST_JWT_SECRET }),
+      verifyAuthToken(token, { secret: TEST_JWT_SECRET }),
   });
 
   const customerController = createCustomerController({
@@ -434,7 +434,7 @@ async function withServer(app, fn) {
 function makeCookieFor(user) {
   const token = signAuthToken(
     { userId: String(user._id), role: user.role },
-    { jwtSecret: TEST_JWT_SECRET }
+    { secret: TEST_JWT_SECRET }
   );
   return `${SESSION_COOKIE_NAME}=${token}`;
 }
