@@ -5,6 +5,7 @@ import healthRoutes from "./routes/health.routes.js";
 import authRoutes from "./routes/auth.routes.js";
 import productRoutes from "./routes/product.routes.js";
 import orderRoutes from "./routes/order.routes.js";
+import customerRoutes from "./routes/customer.routes.js";
 import storeRoutes from "./routes/store.routes.js";
 import { ensureDatabase } from "./middleware/db.middleware.js";
 import { requireRequestedWithHeader } from "./middleware/csrf.middleware.js";
@@ -21,6 +22,7 @@ export function createApp({
   authRouter = authRoutes,
   productRouter = productRoutes,
   orderRouter = orderRoutes,
+  customerRouter = customerRoutes,
   storeRouter = storeRoutes,
 } = {}) {
   const app = express();
@@ -41,6 +43,7 @@ export function createApp({
     authRouter,
     productRouter,
     orderRouter,
+    customerRouter,
     storeRouter
   );
 
