@@ -49,7 +49,9 @@ Validated via Zod in `backend/src/config/env.js`:
 | `NODE_ENV` | No | `development` | `development`, `test`, or `production` |
 | `PORT` | No | `4000` | Integer `1–65535` |
 | `MONGODB_URI` | Production only | `""` | Must start with `mongodb://` or `mongodb+srv://` when set |
-| `JWT_SECRET`, `TOTP_ENCRYPTION_KEY`, `CLOUDINARY_URL`, `OWNER_WHATSAPP_NUMBER`, `ADMIN_IDENTIFIER` | No (Phase 2) | `""` | Reserved placeholders in `backend/.env.example` |
+| `CLOUDINARY_URL` | Production only | `""` | Format `cloudinary://<api_key>:<api_secret>@<cloud_name>` from Cloudinary Dashboard (never commit real credentials) |
+| `JWT_SECRET`, `TOTP_ENCRYPTION_KEY` | Production only | `""` | 32+ char JWT secret; 64-hex AES-256-GCM key |
+| `OWNER_WHATSAPP_NUMBER`, `ADMIN_IDENTIFIER` | No | `""` | Reserved placeholders in `backend/.env.example` |
 
 ### Database Connection Behavior
 

@@ -2,6 +2,7 @@ import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 import { z } from "zod";
+import { createApp } from "../src/app.js";
 import { validateRequest } from "../src/middleware/validate.middleware.js";
 import { errorHandler } from "../src/middleware/error.middleware.js";
 import { sendSuccess } from "../src/utils/apiResponse.js";
@@ -108,6 +109,32 @@ describe("Request validation & centralized error handling", () => {
     assert.equal(body.error.code, "INTERNAL_ERROR");
     assert.equal(body.error.message, "Something went wrong");
     assert.equal(JSON.stringify(body).includes("Sensitive internal"), false);
+  });
+
+  it("enforces the 20 KB JSON body limit on the Express app with standardized 413 PAYLOAD_TOO_LARGE", async () => {
+    const app = createApp({
+      databaseMiddleware: (_req, _res, next) => next(),
+    });
+    const port = listen(app);
+
+    const oversizedPayload = JSON.stringify({
+      name: "A".repeat(25 * 1024),
+    });
+
+    const response = await fetch(`http://127.0.0.1:${port}/api/auth/logout`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-requested-with": "nutrigram",
+      },
+      body: oversizedPayload,
+    });
+    const body = await response.json();
+
+    assert.equal(response.status, 413);
+    assert.equal(body.success, false);
+    assert.equal(body.error.code, "PAYLOAD_TOO_LARGE");
+    assert.equal(body.error.message, "Request payload exceeds the 20 KB limit.");
   });
 });
 

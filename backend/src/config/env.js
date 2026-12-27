@@ -3,6 +3,55 @@ import { z } from "zod";
 
 const mongoUriPattern = /^mongodb(\+srv)?:\/\/.+/;
 const hex64Pattern = /^[0-9a-fA-F]{64}$/;
+const cloudinaryUrlPattern = /^cloudinary:\/\/([^:@\s]+):([^:@\s]+)@([^:@\s/]+)$/;
+const whatsappNumberPattern = /^\d{10,15}$/;
+const adminEmailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const adminMobileDigitsPattern = /^\d{11,13}$/;
+
+function isValidAdminIdentifier(value) {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (trimmed.includes("@")) {
+    return trimmed.length <= 100 && adminEmailPattern.test(trimmed.toLowerCase());
+  }
+  const cleaned = trimmed.replace(/[\s\-()+]/g, "");
+  const normalized = /^\d{10}$/.test(cleaned) ? `91${cleaned}` : cleaned;
+  return adminMobileDigitsPattern.test(normalized);
+}
+
+/**
+ * Parse and validate a Cloudinary URL including percent-encoded credentials,
+ * without ever exposing credentials in error messages.
+ */
+export function parseCloudinaryCredentials(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+    throw new Error("Cloudinary is not configured.");
+  }
+
+  const match = cloudinaryUrlPattern.exec(rawUrl.trim());
+  if (!match) {
+    throw new Error("Invalid Cloudinary configuration format.");
+  }
+
+  let apiKey;
+  let apiSecret;
+  try {
+    apiKey = decodeURIComponent(match[1]);
+    apiSecret = decodeURIComponent(match[2]);
+  } catch {
+    throw new Error("Invalid Cloudinary configuration format.");
+  }
+
+  if (!apiKey || !apiSecret) {
+    throw new Error("Invalid Cloudinary configuration format.");
+  }
+
+  return {
+    apiKey,
+    apiSecret,
+    cloudName: match[3],
+  };
+}
 
 const envSchema = z
   .object({
@@ -67,6 +116,64 @@ const envSchema = z
         code: z.ZodIssueCode.custom,
         path: ["JWT_SECRET"],
         message: "JWT_SECRET must be at least 32 characters",
+      });
+    }
+
+    if (data.NODE_ENV === "production" && !data.CLOUDINARY_URL) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["CLOUDINARY_URL"],
+        message: "CLOUDINARY_URL is required in production",
+      });
+    }
+
+    if (data.CLOUDINARY_URL) {
+      try {
+        parseCloudinaryCredentials(data.CLOUDINARY_URL);
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["CLOUDINARY_URL"],
+          message:
+            "CLOUDINARY_URL must match cloudinary://<api_key>:<api_secret>@<cloud_name>",
+        });
+      }
+    }
+
+    if (data.NODE_ENV === "production" && !data.OWNER_WHATSAPP_NUMBER) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["OWNER_WHATSAPP_NUMBER"],
+        message: "OWNER_WHATSAPP_NUMBER is required in production",
+      });
+    }
+
+    if (
+      data.OWNER_WHATSAPP_NUMBER &&
+      !whatsappNumberPattern.test(data.OWNER_WHATSAPP_NUMBER)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["OWNER_WHATSAPP_NUMBER"],
+        message:
+          "OWNER_WHATSAPP_NUMBER must contain 10 to 15 digits with country code and no + sign",
+      });
+    }
+
+    if (data.NODE_ENV === "production" && !data.ADMIN_IDENTIFIER) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["ADMIN_IDENTIFIER"],
+        message: "ADMIN_IDENTIFIER is required in production",
+      });
+    }
+
+    if (data.ADMIN_IDENTIFIER && !isValidAdminIdentifier(data.ADMIN_IDENTIFIER)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["ADMIN_IDENTIFIER"],
+        message:
+          "ADMIN_IDENTIFIER must be a valid email address or mobile number",
       });
     }
   });
