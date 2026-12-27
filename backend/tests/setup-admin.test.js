@@ -187,7 +187,7 @@ describe("Admin Setup CLI (scripts/setup-admin.js)", () => {
         };
       },
       readFileFn: async () => {
-        throw new Error("ENOENT");
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
       },
       writeFileFn: async (filePath, buf, opts) => {
         files.set(filePath, { buf, opts });
@@ -972,7 +972,7 @@ describe("Admin Setup CLI (scripts/setup-admin.js)", () => {
           qrCodeDataUrl: SAMPLE_QR_DATA_URL,
         }),
         readFileFn: async () => {
-          throw new Error("ENOENT");
+          throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
         },
         writeFileFn: async (p, _buf, opts) => {
           tempPaths.push(p);
@@ -1033,11 +1033,11 @@ describe("Admin Setup CLI (scripts/setup-admin.js)", () => {
             qrCodeDataUrl: SAMPLE_QR_DATA_URL,
           }),
           readFileFn: async (p) => {
-            if (!files.has(p)) throw new Error("ENOENT");
+            if (!files.has(p)) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
             return files.get(p).buf;
           },
           statFn: async (p) => {
-            if (!files.has(p)) throw new Error("ENOENT");
+            if (!files.has(p)) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
             return { mode: 0o100000 | files.get(p).mode };
           },
           writeFileFn: async (p, buf, opts) => {
@@ -1149,7 +1149,7 @@ describe("Admin Setup CLI (scripts/setup-admin.js)", () => {
             qrCodeDataUrl: SAMPLE_QR_DATA_URL,
           }),
           readFileFn: async () => {
-            throw new Error("ENOENT");
+            throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
           },
           writeFileFn: async (p, buf) => {
             files.set(p, buf);
@@ -1219,5 +1219,106 @@ describe("Admin Setup CLI (scripts/setup-admin.js)", () => {
 
     assert.equal(dbQueried, false);
     assert.equal(unlinked, false);
+  });
+
+  it("aborts before DB mutation on EACCES or EIO when reading existing QR file", async () => {
+    for (const code of ["EACCES", "EIO"]) {
+      const userModel = createMockUserModel();
+      let dbTouched = false;
+      userModel.findOne = () => ({
+        async select() {
+          dbTouched = true;
+          return null;
+        },
+      });
+      const existingQr = Buffer.from("protected-qr");
+      const files = new Map([["E:/mock/admin-setup-qr.png", existingQr]]);
+      const readErr = Object.assign(new Error(`${code}: read failed`), { code });
+
+      await assert.rejects(
+        () =>
+          runAdminSetup({
+            config: {
+              mongodbUri: TEST_MONGO_URI,
+              adminIdentifier: "owner@nutrigram.in",
+              totpEncryptionKey: TEST_HEX_KEY,
+            },
+            userModel,
+            connectDb: async () => ({ readyState: 1 }),
+            disconnectDb: async () => {},
+            createEnrollment: async () => ({
+              secret: TEST_SECRET,
+              qrCodeDataUrl: SAMPLE_QR_DATA_URL,
+            }),
+            readFileFn: async () => {
+              throw readErr;
+            },
+            writeFileFn: async (p, buf) => {
+              files.set(p, buf);
+            },
+            unlinkFn: async (p) => {
+              files.delete(p);
+            },
+            qrOutputPath: "E:/mock/admin-setup-qr.png",
+          }),
+        (err) => {
+          assert.match(err.message, /Failed to read existing QR code file/);
+          assert.equal(err.cause, readErr);
+          return true;
+        }
+      );
+
+      assert.equal(dbTouched, false);
+      assert.deepEqual(files.get("E:/mock/admin-setup-qr.png"), existingQr);
+      assert.equal(files.size, 1);
+    }
+  });
+
+  it("aborts before DB mutation if statFn fails unexpectedly after reading existing QR", async () => {
+    const userModel = createMockUserModel();
+    let dbTouched = false;
+    userModel.findOne = () => ({
+      async select() {
+        dbTouched = true;
+        return null;
+      },
+    });
+    const statErr = Object.assign(new Error("EIO: stat failed"), { code: "EIO" });
+    const unlinked = [];
+
+    await assert.rejects(
+      () =>
+        runAdminSetup({
+          config: {
+            mongodbUri: TEST_MONGO_URI,
+            adminIdentifier: "owner@nutrigram.in",
+            totpEncryptionKey: TEST_HEX_KEY,
+          },
+          userModel,
+          connectDb: async () => ({ readyState: 1 }),
+          disconnectDb: async () => {},
+          createEnrollment: async () => ({
+            secret: TEST_SECRET,
+            qrCodeDataUrl: SAMPLE_QR_DATA_URL,
+          }),
+          readFileFn: async () => Buffer.from("existing-qr"),
+          statFn: async () => {
+            throw statErr;
+          },
+          writeFileFn: async () => {},
+          unlinkFn: async (p) => {
+            unlinked.push(p);
+          },
+          qrOutputPath: "E:/mock/admin-setup-qr.png",
+        }),
+      (err) => {
+        assert.match(err.message, /Failed to inspect existing QR code file permissions/);
+        assert.equal(err.cause, statErr);
+        return true;
+      }
+    );
+
+    assert.equal(dbTouched, false);
+    assert.equal(unlinked.length, 1);
   });
 });

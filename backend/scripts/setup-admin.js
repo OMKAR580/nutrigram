@@ -252,6 +252,35 @@ export async function runAdminSetup({
     });
     tempQrPath = candidateTempPath;
 
+    // Capture any existing QR file bytes and permissions before any DB mutation.
+    // Only ENOENT means no previous QR exists; any other read/stat error aborts safely.
+    let previousQrBuffer = null;
+    let previousQrMode = 0o600;
+    try {
+      previousQrBuffer = await readFileFn(qrOutputPath);
+    } catch (readErr) {
+      if (readErr?.code !== "ENOENT") {
+        throw new Error("Failed to read existing QR code file.", {
+          cause: readErr,
+        });
+      }
+    }
+
+    if (previousQrBuffer !== null) {
+      let stats;
+      try {
+        stats = await statFn(qrOutputPath);
+      } catch (statErr) {
+        throw new Error("Failed to inspect existing QR code file permissions.", {
+          cause: statErr,
+        });
+      }
+      if (typeof stats?.mode !== "number") {
+        throw new Error("Failed to inspect existing QR code file permissions.");
+      }
+      previousQrMode = stats.mode & 0o777;
+    }
+
     let existingUser;
     try {
       existingUser = await userModel
@@ -333,22 +362,6 @@ export async function runAdminSetup({
       }
       createdDocId = createdDoc._id;
       action = "created";
-    }
-
-    let previousQrBuffer = null;
-    let previousQrMode = 0o600;
-    try {
-      previousQrBuffer = await readFileFn(qrOutputPath);
-      try {
-        const stats = await statFn(qrOutputPath);
-        if (typeof stats?.mode === "number") {
-          previousQrMode = stats.mode & 0o777;
-        }
-      } catch {
-        previousQrMode = 0o600;
-      }
-    } catch {
-      previousQrBuffer = null;
     }
 
     try {
