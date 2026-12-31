@@ -4,6 +4,8 @@ import {
   verifyCustomerSignup,
   loginUser,
 } from "../services/auth.service.js";
+import { User } from "../models/User.js";
+import { AppError } from "../utils/appError.js";
 import { sendSuccess } from "../utils/apiResponse.js";
 import {
   setSessionCookie,
@@ -56,6 +58,26 @@ export const loginSchema = {
   }),
 };
 
+const AVATAR_PRESET_REGEX =
+  /^avatar:(sprout|wheat|leaf|sun|teddy-1|teddy-2|teddy-3|teddy-4)$/;
+const AVATAR_DATA_URL_REGEX =
+  /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export const avatarSchema = {
+  body: z.object({
+    avatarUrl: z
+      .string()
+      .trim()
+      .max(150000, "Avatar image is too large")
+      .refine(
+        (val) =>
+          AVATAR_PRESET_REGEX.test(val) || AVATAR_DATA_URL_REGEX.test(val),
+        "Invalid avatar format"
+      )
+      .nullable(),
+  }),
+};
+
 /**
  * Create authentication route controllers with injectable services for testing.
  */
@@ -63,6 +85,7 @@ export function createAuthController({
   registerUser = registerCustomer,
   verifySignup = verifyCustomerSignup,
   loginAccount = loginUser,
+  userModel = User,
   setCookie = setSessionCookie,
   clearCookie = clearSessionCookie,
 } = {}) {
@@ -108,9 +131,45 @@ export function createAuthController({
           email: req.user.email ?? null,
           phone: req.user.mobile ?? null,
           role: req.user.role,
+          ...(req.user.avatarUrl ? { avatarUrl: req.user.avatarUrl } : {}),
         },
         200
       );
+    },
+
+    async updateAvatar(req, res, next) {
+      try {
+        if (!req.user?._id) {
+          throw new AppError(401, "UNAUTHORIZED", "Please log in");
+        }
+
+        const updated = await userModel.findByIdAndUpdate(
+          req.user._id,
+          { $set: { avatarUrl: req.body.avatarUrl ?? null } },
+          {
+            new: true,
+            select: "_id name email mobile role avatarUrl",
+          }
+        );
+
+        if (!updated) {
+          throw new AppError(401, "UNAUTHORIZED", "Please log in");
+        }
+
+        return sendSuccess(
+          res,
+          {
+            name: updated.name ?? null,
+            email: updated.email ?? null,
+            phone: updated.mobile ?? null,
+            role: updated.role,
+            avatarUrl: updated.avatarUrl ?? null,
+          },
+          200
+        );
+      } catch (err) {
+        return next(err);
+      }
     },
 
     logout(_req, res) {

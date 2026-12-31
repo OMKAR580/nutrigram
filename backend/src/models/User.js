@@ -89,6 +89,12 @@ const userSchema = new mongoose.Schema(
       default: "customer",
       required: true,
     },
+    avatarUrl: {
+      type: String,
+      trim: true,
+      maxlength: [150000, "Avatar image data is too large"],
+      default: null,
+    },
     status: {
       type: String,
       enum: {

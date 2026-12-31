@@ -3,7 +3,7 @@ import { verifyAuthToken } from "../services/jwt.service.js";
 import { SESSION_COOKIE_NAME } from "../utils/sessionCookie.js";
 import { AppError } from "../utils/appError.js";
 
-const SAFE_USER_SELECT = "_id name email mobile role status totp.enabled";
+const SAFE_USER_SELECT = "_id name email mobile role status avatarUrl totp.enabled";
 
 function buildSafeUser(user) {
   if (typeof user.toSafeJSON === "function") {
@@ -17,6 +17,7 @@ function buildSafeUser(user) {
     mobile: user.mobile,
     role: user.role,
     status: user.status,
+    ...(user.avatarUrl ? { avatarUrl: user.avatarUrl } : {}),
     totp: {
       enabled: Boolean(user.totp?.enabled),
     },

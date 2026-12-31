@@ -1,7 +1,7 @@
 import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import app from "../src/app.js";
+import { createApp } from "../src/app.js";
 import { createHealthController } from "../src/controllers/health.controller.js";
 
 describe("Nutrigram API Health & Routing", () => {
@@ -19,8 +19,23 @@ describe("Nutrigram API Health & Routing", () => {
     return srv.address().port;
   }
 
+  function createIsolatedTestApp() {
+    const healthRouter = express.Router();
+    healthRouter.get(
+      "/health",
+      createHealthController({
+        getDbStatus: () => "disconnected",
+        isDbExpected: () => false,
+      })
+    );
+    return createApp({
+      databaseMiddleware: (_req, _res, next) => next(),
+      healthRouter,
+    });
+  }
+
   it("GET /api/health returns 200 operational status when DB is not configured locally", async () => {
-    const port = listen(app);
+    const port = listen(createIsolatedTestApp());
     const response = await fetch(`http://127.0.0.1:${port}/api/health`);
     const body = await response.json();
 
@@ -72,7 +87,7 @@ describe("Nutrigram API Health & Routing", () => {
   });
 
   it("GET /api/unknown-route returns standardized 404 JSON error", async () => {
-    const port = listen(app);
+    const port = listen(createIsolatedTestApp());
     const response = await fetch(`http://127.0.0.1:${port}/api/unknown-route`);
     const body = await response.json();
 
