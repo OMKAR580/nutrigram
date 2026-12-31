@@ -1,5 +1,9 @@
-import "dotenv/config";
+import dotenv from "dotenv";
 import { z } from "zod";
+
+if (process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT) {
+  dotenv.config();
+}
 
 const mongoUriPattern = /^mongodb(\+srv)?:\/\/.+/;
 const hex64Pattern = /^[0-9a-fA-F]{64}$/;

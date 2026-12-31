@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 import { Bricolage_Grotesque, Figtree } from "next/font/google";
+import { AuthProvider } from "@/context/AuthContext";
+import { AccountCartProvider } from "@/components/providers/AccountCartProvider";
+import { SitePreloader } from "@/components/ui/SitePreloader";
 import "./globals.css";
 
 const bricolage = Bricolage_Grotesque({
@@ -27,7 +30,14 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${bricolage.variable} ${figtree.variable}`}>
-      <body>{children}</body>
+      <body>
+        <AuthProvider>
+          <AccountCartProvider>
+            <SitePreloader />
+            {children}
+          </AccountCartProvider>
+        </AuthProvider>
+      </body>
     </html>
   );
 }

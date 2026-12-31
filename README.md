@@ -124,3 +124,20 @@ Expected response (`200 OK`):
 ## Documentation
 
 See [docs/architecture.md](docs/architecture.md) for the initial architecture and planned deployment setup.
+
+## Screenshots
+
+### Landing Page & Hero Showcase
+![Nutrigram Landing Page and Hero Showcase](image.png)
+
+### Storefront Pantry Shelf (`/store`)
+![Nutrigram Pantry Shelf Storefront](image-1.png)
+
+### Interactive Product Detail Showcase
+![Nutrigram Product Detail Showcase](image-2.png)
+
+### Unified TOTP Authentication (`/auth`)
+![Nutrigram Unified Login and Signup](image-4.png)
+
+### Admin Portal & Analytics Dashboard (`/admin`)
+![Nutrigram Admin Portal Dashboard](image-3.png)
